@@ -71,6 +71,8 @@ def table(rows, headers) -> str:
 
 
 def launchd_loaded() -> bool:
+    if os.name == "nt":
+        return False
     try:
         return subprocess.run(
             ["launchctl", "print", f"gui/{os.getuid()}/{config.BUNDLE_ID}"],
@@ -543,7 +545,8 @@ def cmd_doctor(args) -> int:
     codex_bin = __import__("cap.codex_adapter", fromlist=["x"]).find_codex()
     checks.append(("codex 可执行", bool(codex_bin),
                    codex_bin or "未安装：装 Codex 桌面端/CLI 后自动接管续跑"))
-    checks.append(("LaunchAgent", PLIST.exists(), str(PLIST)))
+    if os.name != "nt":
+        checks.append(("LaunchAgent", PLIST.exists(), str(PLIST)))
     checks.append(("守护进程", daemon.is_running(), f"pid={daemon.read_pid()}"))
     for name, ok, detail in checks:
         print(f"{'✓' if ok else '✗'} {name:22s} {detail}")
@@ -693,6 +696,20 @@ def cmd_rm(args) -> int:
 def main(argv=None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
+    if os.name == "nt" and args.cmd in {"setup", "install", "uninstall", "daemon", "ui"}:
+        entry = ROOT / "desktop.py"
+        if not entry.is_file():
+            print("请先使用 Windows 安装包中的 Install.cmd。", file=sys.stderr)
+            return 1
+        action = getattr(args, "action", args.cmd)
+        if action == "status":
+            print("运行中" if daemon.is_running() else "已停止")
+            return 0
+        if action == "restart":
+            subprocess.run([PY, str(entry), "stop"], check=True)
+            action = "start"
+        action = {"setup": "install", "ui": "open"}.get(action, action)
+        return subprocess.call([PY, str(entry), action])
     try:
         return args.func(args)
     except KeyboardInterrupt:

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+active=$(cat "$HOME/Library/Application Support/CodexAutoPilot/installed-version")
+exec "$active/bin/cap" "$@"

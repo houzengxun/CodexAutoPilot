@@ -187,7 +187,7 @@ class AppServerExecutor:
         self._proc = subprocess.Popen(
             [self.bin, "app-server", "--listen", "stdio://"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            text=True, bufsize=1, cwd=str(config.HOME),
+            encoding="utf-8", errors="replace", bufsize=1, cwd=str(config.HOME),
         )
         self._lines = queue.Queue()
 
@@ -423,7 +423,7 @@ class CliExecutor:
         cmd = [self.bin, "exec", "resume", thread_id, prompt, "--json", "--skip-git-repo-check"]
         try:
             p = subprocess.run(
-                cmd, cwd=cwd or str(config.HOME), capture_output=True, text=True,
+                cmd, cwd=cwd or str(config.HOME), capture_output=True, encoding="utf-8", errors="replace",
                 timeout=180, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except subprocess.TimeoutExpired:

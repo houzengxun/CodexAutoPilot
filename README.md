@@ -17,6 +17,8 @@
 
 Windows 数据目录为 `%LOCALAPPDATA%\CodexAutoPilot`。登录状态、额度和子会话协议随 Codex 版本变化。若使用自定义 CLI 位置，可将 CODEX_BIN 设置为本机 codex.exe 的完整路径后重新启动。
 
+安装包目录中也提供命令行入口。macOS 用 `./cap status`，Windows PowerShell 用 `.\cap.cmd status`。把 `status` 换成 `uninstall` 可停止后台并移除登录启动项，保留本机任务数据。
+
 ## macOS 从源码安装
 
 需要 macOS、Python 3.10 或更高版本，以及已登录的 Codex。Python 后端仅使用标准库。可选桌面壳需要 macOS 13+ 和 Xcode 命令行工具，构建脚本面向本机 CPU 架构。已在 Apple Silicon 上构建。

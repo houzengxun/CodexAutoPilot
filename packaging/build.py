@@ -38,6 +38,7 @@ def build(platform, cache, dest):
         windows = platform == "Windows"
         entry = "Install.cmd" if windows else "install.command"
         shutil.copy(ROOT / "packaging" / entry, stage)
+        shutil.copy(ROOT / "packaging" / ("cap.cmd" if windows else "cap"), stage)
         if not windows:
             subprocess.run([str(ROOT / "app/build-app.sh"), str(payload)], check=True)
             shell = payload / "CodexAutoPilot.app/Contents/MacOS/CodexAutoPilot"

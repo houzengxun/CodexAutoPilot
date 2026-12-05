@@ -3,11 +3,12 @@ setlocal EnableExtensions DisableDelayedExpansion
 cd /d "%~dp0" || exit /b 1
 set "CPU=%PROCESSOR_ARCHITECTURE%"
 if defined PROCESSOR_ARCHITEW6432 set "CPU=%PROCESSOR_ARCHITEW6432%"
+set "ARCH="
 if /i "%CPU%"=="AMD64" set "ARCH=x86_64"
 if /i "%CPU%"=="ARM64" set "ARCH=aarch64"
 if not defined ARCH goto fail
 set "CAP_ARCHIVE=runtime\%ARCH%.tar.gz"
-powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; if((Get-FileHash -Algorithm SHA256 -LiteralPath $env:CAP_ARCHIVE).Hash -ne ((Get-Content ('runtime/'+$env:ARCH+'.sha256')) -split ' ')[0]) {exit 1}"
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $stream=[IO.File]::OpenRead([IO.Path]::GetFullPath($env:CAP_ARCHIVE)); try {$hash=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace('-','')} finally {$stream.Dispose()}; if($hash -ne ([IO.File]::ReadAllText([IO.Path]::GetFullPath('runtime/'+$env:ARCH+'.sha256')) -split ' ')[0]) {exit 1}"
 if errorlevel 1 goto fail
 set "STAGE=%TEMP%\cap-install-%RANDOM%-%RANDOM%"
 mkdir "%STAGE%" || goto fail
