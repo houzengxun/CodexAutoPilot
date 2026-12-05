@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>CodexAutoPilot · 控制台</title>
+<link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+<div class="bg-grid" aria-hidden="true"></div>
+
+<div class="shell">
+  <!-- ── 顶栏：应用名 · 守护状态 · 额度刷新时间 · 两个按钮 ──────── -->
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="markGrad" x1="3" y1="3" x2="25" y2="25" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#a9f5e2" />
+            <stop offset=".55" stop-color="#6fe3d0" />
+            <stop offset="1" stop-color="#5cc8ff" />
+          </linearGradient>
+        </defs>
+        <rect x=".75" y=".75" width="26.5" height="26.5" rx="8" fill="url(#markGrad)" opacity=".12" />
+        <rect x=".75" y=".75" width="26.5" height="26.5" rx="8" fill="none" stroke="url(#markGrad)" stroke-opacity=".5" />
+        <circle cx="14" cy="14" r="6.4" fill="none" stroke="url(#markGrad)" stroke-width="2"
+                stroke-linecap="round" stroke-dasharray="27 13.21" transform="rotate(-90 14 14)" />
+        <circle cx="8.36" cy="17.03" r="2.05" fill="url(#markGrad)" />
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">CodexAutoPilot</span>
+        <span class="brand-sub">额度续跑管家</span>
+      </div>
+    </div>
+
+    <div class="run-pill is-off" id="run-pill">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="run-state">连接中…</span>
+    </div>
+
+    <span class="quota-time" id="quota-time" title="额度数据刷新时间">额度未刷新</span>
+
+    <div class="topbar-actions">
+      <button class="btn btn-ghost" id="btn-refresh" type="button" title="重新拉取额度（POST /api/control → refresh_quota）">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.7h-2.7" fill="none" stroke="currentColor"
+                stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>刷新额度</span>
+      </button>
+      <button class="btn btn-primary" id="btn-toggle" type="button" title="启动或停止守护进程（POST /api/control）">启动</button>
+      <button class="btn btn-icon" id="btn-settings" type="button" aria-haspopup="dialog" aria-controls="drawer"
+              aria-label="打开设置" title="设置：待导入候选与运行信息（快捷键 S）">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <circle cx="8" cy="8" r="2.1" fill="none" stroke="currentColor" stroke-width="1.25" />
+          <path d="M8 1.6v1.5M8 12.9v1.5M14.4 8h-1.5M3.1 8H1.6M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1M12.5 12.5l-1.1-1.1M4.6 4.6L3.5 3.5"
+                fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+        </svg>
+        <span class="dot-num" id="settings-count" hidden>0</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="app-grid">
+    <!-- ── 左栏：额度 + 守护进程 ──────────────────────────────── -->
+    <aside class="col-side">
+      <section class="zone zone-quota" aria-labelledby="quota-title">
+        <div class="zone-head">
+          <h2 id="quota-title">额度</h2>
+          <span class="chip chip-quiet" id="quota-source">—</span>
+        </div>
+
+        <div class="alert" id="quota-alert" hidden>
+          <span class="alert-dot" aria-hidden="true"></span>
+          <span class="alert-text" id="quota-alert-text">额度耗尽，等待恢复</span>
+          <span class="alert-count mono" id="quota-alert-count">—</span>
+        </div>
+
+        <div class="rings">
+          <article class="ring" id="ring-primary-card">
+            <div class="ring-wrap" id="ring-primary-wrap" role="img" aria-label="5 小时窗口剩余额度未知">
+              <svg class="ring-svg" viewBox="0 0 96 96" aria-hidden="true" focusable="false">
+                <circle class="ring-track" cx="48" cy="48" r="40" />
+                <circle class="ring-arc" id="ring-primary-arc" cx="48" cy="48" r="40" />
+              </svg>
+              <span class="ring-center">
+                <span class="ring-value" id="ring-primary-value">—</span>
+                <span class="ring-caption" id="ring-primary-caption">剩余</span>
+              </span>
+            </div>
+            <div class="ring-name">5 小时<span class="ring-win" id="ring-primary-window">—</span></div>
+            <div class="ring-cd"><span id="ring-primary-countdown">—</span> 后重置</div>
+            <div class="ring-used">已用 <span id="ring-primary-used">—</span></div>
+          </article>
+
+          <article class="ring" id="ring-secondary-card">
+            <div class="ring-wrap" id="ring-secondary-wrap" role="img" aria-label="每周窗口剩余额度未知">
+              <svg class="ring-svg" viewBox="0 0 96 96" aria-hidden="true" focusable="false">
+                <circle class="ring-track" cx="48" cy="48" r="40" />
+                <circle class="ring-arc" id="ring-secondary-arc" cx="48" cy="48" r="40" />
+              </svg>
+              <span class="ring-center">
+                <span class="ring-value" id="ring-secondary-value">—</span>
+                <span class="ring-caption" id="ring-secondary-caption">剩余</span>
+              </span>
+            </div>
+            <div class="ring-name">每周<span class="ring-win" id="ring-secondary-window">—</span></div>
+            <div class="ring-cd"><span id="ring-secondary-countdown">—</span> 后重置</div>
+            <div class="ring-used">已用 <span id="ring-secondary-used">—</span></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="zone zone-daemon" aria-labelledby="daemon-title">
+        <div class="zone-head">
+          <h2 id="daemon-title">守护进程</h2>
+          <span class="meta mono" id="daemon-pid">PID —</span>
+        </div>
+        <dl class="kv">
+          <dt>状态</dt><dd id="daemon-mode">—</dd>
+          <dt>运行时长</dt><dd class="mono" id="daemon-uptime">—</dd>
+          <dt>账号</dt><dd class="mono truncate" id="daemon-account">—</dd>
+          <dt>计划</dt><dd id="daemon-plan">—</dd>
+        </dl>
+      </section>
+    </aside>
+
+    <!-- ── 右栏：会话列表 + 折叠日志 ──────────────────────────── -->
+    <div class="col-main">
+      <section class="zone zone-queue" aria-labelledby="queue-title">
+        <div class="zone-head">
+          <h2 id="queue-title">会话</h2>
+          <span class="count"><span id="queue-count">0</span> 个</span>
+          <input class="search" id="task-search" type="search" placeholder="搜索会话" autocomplete="off"
+                 spellcheck="false" aria-label="搜索会话" title="按 / 聚焦搜索" />
+          <span class="meta" id="queue-updated">—</span>
+        </div>
+        <div class="task-list" id="task-list" aria-live="off"></div>
+        <div class="empty" id="queue-empty" hidden>
+          <div class="empty-art" aria-hidden="true">
+            <svg viewBox="0 0 64 64" focusable="false">
+              <circle class="orbit" cx="32" cy="32" r="22" />
+              <circle class="orbit-dot" cx="32" cy="10" r="2.6" />
+              <path d="M21 28h22M21 33h15M21 38h9" />
+            </svg>
+          </div>
+          <p class="empty-title">队列空闲</p>
+          <p class="empty-hint">守护进程检测到额度中断会自动纳管会话；也可以在设置里导入候选。</p>
+        </div>
+      </section>
+
+      <section class="zone zone-logs" id="logs-zone" aria-labelledby="logs-title">
+        <div class="zone-head logs-head">
+          <h2 id="logs-title">事件</h2>
+          <span class="live live-wait" id="log-live">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span id="log-live-text">连接中</span>
+          </span>
+          <span class="meta" id="log-count">最近 0 条</span>
+          <button class="btn btn-xs" id="btn-logs-toggle" type="button" aria-expanded="false" aria-controls="log-list">查看全部</button>
+        </div>
+        <div class="log-filters" id="log-filters" role="group" aria-label="按级别过滤事件">
+          <button class="chip is-on" type="button" data-level="debug" aria-pressed="true">DEBUG<span class="chip-count" data-count="debug">0</span></button>
+          <button class="chip is-on" type="button" data-level="info" aria-pressed="true">INFO<span class="chip-count" data-count="info">0</span></button>
+          <button class="chip is-on" type="button" data-level="warn" aria-pressed="true">WARN<span class="chip-count" data-count="warn">0</span></button>
+          <button class="chip is-on" type="button" data-level="error" aria-pressed="true">ERROR<span class="chip-count" data-count="error">0</span></button>
+        </div>
+        <ol class="log-list" id="log-list" tabindex="0" aria-label="事件列表"></ol>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- ── 设置抽屉：待导入候选 + 运行信息 ───────────────────────── -->
+<div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
+  <div class="drawer-head">
+    <h2 id="drawer-title">设置</h2>
+    <button class="btn btn-icon" id="btn-drawer-close" type="button" aria-label="关闭设置" title="关闭（Esc）">✕</button>
+  </div>
+  <div class="drawer-body">
+    <section class="drawer-section" aria-labelledby="cand-title">
+      <div class="drawer-sec-head">
+        <h3 id="cand-title">待导入候选</h3>
+        <button class="btn btn-xs" id="btn-import-all" type="button" title="导入全部被额度中断的会话">全部导入</button>
+      </div>
+      <p class="drawer-hint" id="candidates-hint">扫描被额度中断的会话</p>
+      <div class="cand-list" id="candidate-list"></div>
+      <p class="drawer-empty" id="candidates-empty" hidden>暂无候选</p>
+    </section>
+
+    <section class="drawer-section" aria-labelledby="about-title">
+      <div class="drawer-sec-head"><h3 id="about-title">运行信息</h3></div>
+      <dl class="kv kv-plain">
+        <dt>版本</dt><dd class="mono" id="info-version">—</dd>
+        <dt>账号</dt><dd class="mono truncate" id="info-account">—</dd>
+        <dt>Codex CLI</dt><dd class="mono break" id="info-cli">—</dd>
+      </dl>
+    </section>
+  </div>
+</aside>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+<noscript><div class="noscript">需要启用 JavaScript 才能连接本地守护进程。</div></noscript>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

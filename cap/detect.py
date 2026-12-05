@@ -1,0 +1,454 @@
+"""中断检测：找出「因额度不足而中断」的 Codex 会话。
+
+数据源优先级：
+  1. 官方本地状态库 ~/.codex/thread_history_1.sqlite 的 thread_turns.error_json
+     其中 codexErrorInfo == "usageLimitExceeded" 是机器可读的权威标记。
+  2. 会话 rollout JSONL（~/.codex/sessions/**/rollout-*.jsonl）文本扫描 —— 兼容旧版本。
+  3. ~/.codex/logs_2.sqlite 日志扫描 —— 兜底。
+
+全部以只读方式打开（sqlite URI mode=ro），不改动 Codex 的任何数据。
+"""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+from pathlib import Path
+import sqlite3
+import time
+from typing import Any, Dict, List, Optional
+
+from . import config
+
+QUOTA_ERR_CODE = "usageLimitExceeded"
+ROLLOUT_UUID_RE = re.compile(
+    r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$")
+
+
+# 这些前缀是 Codex 把「附件清单」当成首条消息写进 title 的产物，对用户毫无意义
+_JUNK_TITLE_PREFIXES = (
+    "# Files mentioned by the user",
+    "Files mentioned by the user",
+    "## My request for Codex",
+    "<environment_context>",
+    "<user_instructions>",
+)
+
+
+def clean_title(raw: Any, fallback: str = "") -> str:
+    """把会话标题压成一行短文本，尽量贴近 ChatGPT 侧边栏看到的名字。
+
+    state_5.sqlite 的 title 有时是用户首条消息（多行、带 markdown、带附件清单），
+    直接塞进队列列表既撑爆表格又让人看不懂 —— 折叠空白、去掉标题符号、
+    砍掉无意义前缀，超长截断。
+    """
+    t = str(raw or "").strip()
+    if not t:
+        return fallback
+    # 多行只取第一段有意义的文字
+    lines = [" ".join(ln.split()) for ln in t.splitlines()]
+    lines = [ln for ln in lines if ln]
+    t = lines[0] if lines else ""
+    for p in _JUNK_TITLE_PREFIXES:
+        if t.startswith(p):
+            # 附件清单后面通常跟着真正的话题：优先取小标题，其次取第一句非链接文字
+            cand = [ln for ln in lines[1:] if ln]
+            heads = [ln.lstrip("# ").strip() for ln in cand if ln.startswith("#")]
+            nonurl = [ln for ln in cand
+                      if not ln.startswith(("http://", "https://")) and not ln.startswith("#")]
+            t = (heads or nonurl or [""])[0]
+            break
+    t = t.lstrip("#> ").strip()
+    if t.startswith("##"):
+        t = t[2:].strip()
+    # 去掉 markdown 链接与行内代码标记
+    t = re.sub(r"\(([^)]+)\)\[([^\]]+)\]", r"\2", t)
+    t = t.replace("`", "")
+    if not t:
+        return fallback
+    # "xxx.pdf: /Users/..." 这种把附件绝对路径塞进标题的，砍掉路径部分
+    if re.search(r":\s*/", t):
+        t = t.split(":", 1)[0].strip()
+    # 环境块（<cwd>…</cwd>、<environment_context>…）不是标题
+    if re.match(r"^</?[a-z_][a-z0-9_-]*>", t, re.I):
+        return fallback
+    # 纯路径 / 纯文件名不是标题（"xxx.pdf: /Users/..." 这种在列表里毫无意义）
+    if re.match(r"^(/|~|\w+: /)", t) or re.match(r"^[\w .\-()]+\.[A-Za-z0-9]{2,5}(: )?$", t):
+        return fallback
+    return t[:42] + ("…" if len(t) > 42 else "")
+
+# 兜底正则：覆盖官方英文文案（含 U+2019 弯引号与直引号）与常见中文文案
+QUOTA_PATTERNS = [
+    r"usageLimitExceeded",
+    r"hit your usage limit",
+    r"you[’'`]?ve\s+reached\s+your\s+usage\s+limit",
+    r"usage\s+limit\s+reached",
+    r"rate[_ ]?limit[_ ]?exceeded",
+    r"quota\s+exceeded",
+    r"额度(?:已)?(?:用尽|耗尽|不足)",
+    r"用量(?:已)?(?:达上限|超出)",
+]
+QUOTA_RE = re.compile("|".join(QUOTA_PATTERNS), re.I)
+
+# 「不是额度问题」的排除词，避免把网络错误误判
+NOT_QUOTA_RE = re.compile(r"stream disconnected|request timed out|ECONNRESET|network", re.I)
+
+
+def _ro(path: str) -> Optional[sqlite3.Connection]:
+    if not os.path.exists(path):
+        return None
+    try:
+        return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return None
+
+
+def _thread_meta() -> Dict[str, Dict[str, str]]:
+    """thread_id → {title, cwd}，来自 state_5.sqlite。"""
+    out: Dict[str, Dict[str, str]] = {}
+    conn = _ro(str(config.CODEX_HOME / "state_5.sqlite"))
+    if not conn:
+        return out
+    try:
+        for tid, title, first, cwd, rp in conn.execute(
+            "SELECT id, title, COALESCE(first_user_message,''), cwd, rollout_path FROM threads"
+        ):
+            # title 为空或明显是附件清单时，用首条用户消息兜底
+            out[str(tid)] = {"title": title or "", "first": first or "",
+                             "cwd": cwd or "", "rollout_path": rp or ""}
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+    return out
+
+
+def _catalog_meta() -> Dict[str, Dict[str, str]]:
+    """补充标题来源：sqlite/codex.db 的 local_thread_catalog。"""
+    out: Dict[str, Dict[str, str]] = {}
+    conn = _ro(str(config.CODEX_HOME / "sqlite" / "codex.db"))
+    if not conn:
+        return out
+    try:
+        for tid, title, cwd in conn.execute(
+            "SELECT thread_id, display_title, cwd FROM local_thread_catalog"
+        ):
+            out[str(tid)] = {"title": title or "", "cwd": cwd or ""}
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+    return out
+
+
+def _title_from_rollout(path: str) -> str:
+    """从会话 JSONL 里捞第一条用户消息当标题（Codex 自己的边栏也是这么来的）。"""
+    if not path or not os.path.exists(path):
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            for _ in range(400):
+                line = fh.readline()
+                if not line:
+                    break
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                payload = d.get("payload") or {}
+                if not isinstance(payload, dict):
+                    continue
+                if payload.get("type") in ("user_message",) or payload.get("role") == "user":
+                    text = payload.get("message") or ""
+                    if not text:
+                        # 新版 rollout：正文在 content 数组里
+                        parts = payload.get("content") or []
+                        if isinstance(parts, list):
+                            text = " ".join(str(x.get("text", "")) for x in parts
+                                            if isinstance(x, dict) and x.get("text"))
+                    if isinstance(text, list):
+                        text = " ".join(str(x.get("text", "")) for x in text if isinstance(x, dict))
+                    t = clean_title(text, "")
+                    if t:
+                        return t
+    except OSError:
+        pass
+    return ""
+
+
+_TITLE_CACHE: Dict[str, Any] = {"at": 0.0, "data": {}}
+
+
+def thread_titles(refresh: bool = False) -> Dict[str, str]:
+    """thread_id → 可直接展示的标题（30s 缓存，避免每次渲染都读库）。"""
+    now = time.time()
+    if not refresh and now - float(_TITLE_CACHE.get("at") or 0) < 30:
+        return _TITLE_CACHE["data"]  # type: ignore[return-value]
+    meta = _thread_meta()
+    cat = _catalog_meta()
+    out: Dict[str, str] = {}
+    for tid, m in meta.items():
+        title = clean_title(m.get("title", ""), "")
+        if not title:
+            title = clean_title(m.get("first", ""), "")
+        if not title:
+            title = clean_title((cat.get(tid) or {}).get("title", ""), "")
+        if not title:
+            title = _title_from_rollout(m.get("rollout_path", ""))
+        if title:
+            out[tid] = title
+    for tid, m in cat.items():
+        if tid not in out:
+            t = clean_title(m.get("title", ""), "")
+            if t:
+                out[tid] = t
+    _TITLE_CACHE["at"] = now
+    _TITLE_CACHE["data"] = out
+    return out
+
+
+def is_quota_error(text: str) -> bool:
+    if not text:
+        return False
+    if QUOTA_ERR_CODE in text:
+        return True
+    if NOT_QUOTA_RE.search(text) and not QUOTA_RE.search(text):
+        return False
+    return bool(QUOTA_RE.search(text))
+
+
+def _reason_from_error_json(ej: str) -> str:
+    try:
+        d = json.loads(ej)
+    except Exception:
+        return QUOTA_ERR_CODE if is_quota_error(ej) else ""
+    code = d.get("codexErrorInfo")
+    if isinstance(code, dict):
+        code = json.dumps(code)
+    if code and QUOTA_ERR_CODE in str(code):
+        return QUOTA_ERR_CODE
+    msg = str(d.get("message") or "")
+    if is_quota_error(msg) or is_quota_error(ej):
+        return QUOTA_ERR_CODE
+    return ""
+
+
+def detect_from_sqlite(limit: int = 200) -> List[Dict[str, Any]]:
+    """官方本地库检测。返回按 thread 去重后的「最新失败 turn」。"""
+    conn = _ro(str(config.CODEX_HOME / "thread_history_1.sqlite"))
+    if not conn:
+        return []
+    rows: List[tuple] = []
+    try:
+        rows = conn.execute(
+            "SELECT thread_id, turn_id, status, error_json, completed_at, started_at "
+            "FROM thread_turns "
+            "WHERE error_json IS NOT NULL AND error_json != '' "
+            "AND (error_json LIKE '%usageLimitExceeded%' OR error_json LIKE '%usage limit%' "
+            "     OR error_json LIKE '%usage_limit%') "
+            "ORDER BY COALESCE(completed_at, started_at) DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    except sqlite3.Error:
+        rows = []
+    finally:
+        conn.close()
+
+    meta = _thread_meta()
+    cat = _catalog_meta()
+    best: Dict[str, Dict[str, Any]] = {}
+    for tid, turn_id, status, ej, done_at, started_at in rows:
+        reason = _reason_from_error_json(ej or "")
+        if not reason:
+            continue
+        ts = int(done_at or started_at or 0)
+        cur = best.get(str(tid))
+        if cur and cur["failed_at"] >= ts:
+            continue
+        m = meta.get(str(tid), {})
+        c = cat.get(str(tid), {})
+        best[str(tid)] = {
+            "thread_id": str(tid),
+            "turn_id": str(turn_id),
+            "status": status or "",
+            "failed_at": ts,
+            "reason": reason,
+            "title": clean_title(m.get("title") or c.get("title") or "", ""),
+            "cwd": m.get("cwd") or c.get("cwd") or "",
+            "message": _short_msg(ej or ""),
+            "source": "thread_history",
+        }
+    return sorted(best.values(), key=lambda d: d["failed_at"], reverse=True)
+
+
+def _short_msg(ej: str) -> str:
+    try:
+        d = json.loads(ej)
+        return str(d.get("message") or "")[:300]
+    except Exception:
+        return ej[:300]
+
+
+def detect_from_rollouts(limit_files: int = 400) -> List[Dict[str, Any]]:
+    """rollout JSONL 兜底：找最后一次出现额度错误且其后没有成功 turn 的会话。"""
+    files = sorted(
+        glob.glob(str(config.CODEX_HOME / "sessions" / "**" / "rollout-*.jsonl"),
+                  recursive=True),
+        key=lambda p: os.path.getmtime(p), reverse=True,
+    )[:limit_files]
+    out: List[Dict[str, Any]] = []
+    for f in files:
+        hit_ts = 0
+        hit_turn = ""
+        try:
+            with open(f, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if QUOTA_ERR_CODE not in line and not QUOTA_RE.search(line):
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except Exception:
+                        continue
+                    payload = json.dumps(rec)
+                    if not is_quota_error(payload):
+                        continue
+                    hit_ts = int(rec.get("ts") or os.path.getmtime(f))
+                    hit_turn = str(rec.get("turn_id") or rec.get("id") or "")
+        except OSError:
+            continue
+        if hit_ts:
+            # rollout 文件名形如 rollout-2026-12-03T00-22-56-<uuid>.jsonl，
+            # 会话 id 是结尾那个 UUID；早先按 "-" 切 6 段会把时间戳当 id。
+            m_uuid = ROLLOUT_UUID_RE.search(os.path.basename(f))
+            if not m_uuid:
+                continue
+            tid = m_uuid.group(1)
+            out.append({
+                "thread_id": tid, "turn_id": hit_turn, "status": "failed",
+                "failed_at": hit_ts, "reason": QUOTA_ERR_CODE,
+                "title": clean_title("", tid[:8]), "cwd": "",
+                "message": "rollout 扫描命中", "source": "rollout",
+            })
+    return out
+
+
+def detect_from_logs(limit: int = 200) -> List[Dict[str, Any]]:
+    conn = _ro(str(config.CODEX_HOME / "logs_2.sqlite"))
+    if not conn:
+        return []
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        rows = conn.execute(
+            "SELECT ts, thread_id, substr(feedback_log_body,1,800) FROM logs "
+            "WHERE (feedback_log_body LIKE '%usageLimitExceeded%' "
+            "   OR feedback_log_body LIKE '%usage limit%') AND thread_id IS NOT NULL "
+            "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    except sqlite3.Error:
+        rows = []
+    finally:
+        conn.close()
+    meta = _thread_meta()
+    for ts, tid, body in rows:
+        if not tid or not is_quota_error(body or ""):
+            continue
+        tid = str(tid)
+        if tid in out:
+            continue
+        m = meta.get(tid, {})
+        out[tid] = {
+            "thread_id": tid, "turn_id": "", "status": "failed", "failed_at": int(ts),
+            "reason": QUOTA_ERR_CODE,
+            "title": clean_title(m.get("title", ""), str(tid)[:8]), "cwd": m.get("cwd", ""),
+            "message": "日志扫描命中", "source": "logs",
+        }
+    return list(out.values())
+
+
+def detect_all() -> List[Dict[str, Any]]:
+    """三源合并，thread 去重，保留最新时间。"""
+    merged: Dict[str, Dict[str, Any]] = {}
+    for src in (detect_from_sqlite, detect_from_rollouts, detect_from_logs):
+        try:
+            items = src()
+        except Exception:
+            items = []
+        for it in items:
+            cur = merged.get(it["thread_id"])
+            if not cur or it["failed_at"] > cur["failed_at"] or (
+                not cur.get("title") and it.get("title")
+            ):
+                if cur and cur["failed_at"] > it["failed_at"]:
+                    it = dict(it)
+                    it.update({k: cur[k] for k in ("failed_at", "turn_id", "status")
+                               if cur.get(k)})
+                merged[it["thread_id"]] = it
+    titles = thread_titles()
+    for _c in merged.values():
+        tid = str(_c.get("thread_id") or "")
+        cur = str(_c.get("title") or "")
+        # 早前几源用 thread_id 前缀当标题，这里统一换成真标题
+        if not cur or len(cur) <= 8 or cur == tid[:8]:
+            _c["title"] = titles.get(tid, "")
+    return sorted(merged.values(), key=lambda d: d["failed_at"], reverse=True)
+
+
+def latest_turn(thread_id: str) -> Optional[Dict[str, Any]]:
+    """读某会话最新 turn 的状态，用于续跑前确认「当前是否仍处于中断态」。"""
+    conn = _ro(str(config.CODEX_HOME / "thread_history_1.sqlite"))
+    if not conn:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT turn_id, status, error_json, COALESCE(completed_at,started_at) AS ts, "
+            "started_at FROM thread_turns WHERE thread_id=? "
+            "ORDER BY COALESCE(completed_at,started_at) DESC LIMIT 1",
+            (thread_id,),
+        ).fetchone()
+    except sqlite3.Error:
+        row = None
+    finally:
+        conn.close()
+    if not row:
+        return None
+    turn_id, status, ej, ts, started = row
+    return {
+        "turn_id": str(turn_id), "status": status or "", "ts": int(ts or 0),
+        "started_at": int(started or 0),
+        "reason": _reason_from_error_json(ej or "") if ej else "",
+    }
+
+def available() -> bool:
+    """本地官方状态库是否可读（决定能否做 turn 级确认）。"""
+    conn = _ro(str(config.CODEX_HOME / "thread_history_1.sqlite"))
+    if conn is None:
+        return False
+    conn.close()
+    return True
+
+
+def thread_exists(thread_id: str) -> Optional[bool]:
+    """线程是否还在本地目录里。None = 无法判断（没有 catalog 库）。"""
+    tid = (thread_id or "").strip()
+    if not tid:
+        return False
+    checked = False
+    for rel, col in (("state_5.sqlite", "id"), ("sqlite/codex.db", "id")):
+        conn = _ro(str(config.CODEX_HOME / rel))
+        if not conn:
+            continue
+        checked = True
+        try:
+            row = conn.execute(f"SELECT 1 FROM threads WHERE {col}=? LIMIT 1", (tid,)).fetchone()
+            if row:
+                return True
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    if not checked:
+        return None
+    return False
