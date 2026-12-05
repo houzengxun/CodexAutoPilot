@@ -303,7 +303,7 @@ class Scheduler:
             self.store.finish_attempt(att_id, "needs_wait", "", result.message)
             base = blocked or (now + 300)
             nxt = int(base + grace + random.uniform(0, jitter))
-            self.store.update_task(task["id"], state=WAITING, next_action_at=nxt,
+            self.store.update_task(task["id"], state=WAITING, attempts=round_no - 1, next_action_at=nxt,
                                    last_error=result.message[:300],
                                    note="发送时仍报额度不足，继续等待")
             self._log("warn", "resume",
@@ -323,7 +323,7 @@ class Scheduler:
         if (result.detail or {}).get("busy"):
             self.store.finish_claim(tid, src, "retry")
             self.store.finish_attempt(att_id, "busy", "", result.message)
-            self.store.update_task(task["id"], state=PENDING, next_action_at=int(now + 90),
+            self.store.update_task(task["id"], state=PENDING, attempts=round_no - 1, next_action_at=int(now + 90),
                                    last_error=result.message[:300],
                                    note="会话正被 ChatGPT 占用，90s 后再试")
             self._log("info", "resume",

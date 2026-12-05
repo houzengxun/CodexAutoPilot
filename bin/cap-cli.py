@@ -208,15 +208,10 @@ def cmd_import(args) -> int:
                  if not lookback or time.time() - float(c.get("failed_at") or 0) <= lookback]
     added, skipped = 0, 0
     for c in cands:
-        if st.task_by_thread(c["thread_id"]):
+        if st.enroll_interruption(c, acc, args.priority, args.max_rounds):
+            added += 1
+        else:
             skipped += 1
-            continue
-        st.upsert_task(c["thread_id"], title=c.get("title") or "",
-                       cwd=c.get("cwd") or "", priority=args.priority,
-                       max_rounds=args.max_rounds, last_turn_id=c["turn_id"],
-                       state="pending", next_action_at=0,
-                       note="导入（检测到额度中断）", account_id=acc)
-        added += 1
     st.event(f"导入 {added} 个任务，跳过 {skipped} 个", kind="task_import", level="info")
     print(f"已导入 {added} 个，跳过 {skipped} 个（已在队列中）")
     st.close()
@@ -310,13 +305,25 @@ def plist_content() -> str:
 def cmd_install(args) -> int:
     config.ensure_dirs()
     PLIST.parent.mkdir(parents=True, exist_ok=True)
-    PLIST.write_text(plist_content(), "utf-8")
-    print(f"已写入 {PLIST}")
+    domain = f"gui/{os.getuid()}"
+    label = f"{domain}/{config.BUNDLE_ID}"
     if launchd_loaded():
-        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{config.BUNDLE_ID}"],
-                       capture_output=True)
-    r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(PLIST)],
-                       capture_output=True, text=True)
+        subprocess.run(["launchctl", "bootout", label], capture_output=True)
+        for _ in range(100):
+            if not launchd_loaded() and not daemon.is_running():
+                break
+            time.sleep(.2)
+    temp = PLIST.with_suffix(".new")
+    temp.write_text(plist_content(), "utf-8")
+    temp.replace(PLIST)
+    subprocess.run(["launchctl", "enable", label], capture_output=True)
+    # launchd can acknowledge bootout before releasing its service registration.
+    for _ in range(20):
+        r = subprocess.run(["launchctl", "bootstrap", domain, str(PLIST)],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            break
+        time.sleep(.5)
     if r.returncode != 0:
         print(f"bootstrap 失败：{r.stderr.strip()}", file=sys.stderr)
         return 1

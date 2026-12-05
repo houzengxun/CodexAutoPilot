@@ -150,15 +150,10 @@ class Api:
                 continue
             if lookback and (now - float(c.get("failed_at") or 0)) > lookback:
                 continue
-            if self.store.task_by_thread(c["thread_id"]):
-                continue
-            row = self.store.upsert_task(
-                c["thread_id"], title=c.get("title") or "", cwd=c.get("cwd") or "",
-                priority=int(body.get("priority") or config.get("default_priority") or 5),
-                max_rounds=int(config.get("max_rounds_default") or 12),
-                last_turn_id=c["turn_id"], state="pending", next_action_at=0,
-                last_error="", note="自动导入（检测到额度中断）", account_id=acc)
-            added.append(self.runtime.task_view(row))
+            if self.store.enroll_interruption(c, acc, int(body.get("priority") or 5),
+                                              int(config.get("max_rounds_default") or 12)):
+                row = self.store.task_by_thread(c["thread_id"])
+                added.append(self.runtime.task_view(row))
         self.store.event(f"导入 {len(added)} 个额度中断任务", kind="task_import",
                          level="info")
         self._detect_cache = None

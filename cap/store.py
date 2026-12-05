@@ -219,6 +219,24 @@ class Store:
                 )
         return dict(self.one("SELECT * FROM tasks WHERE thread_id=?", (thread_id,)))
 
+    def enroll_interruption(self, candidate, account, priority, max_rounds):
+        """Enroll once, or re-arm a previously auto-completed task for a newer failure."""
+        if not account or not candidate.get("turn_id"):
+            return False
+        now = int(time.time())
+        return self.exec(
+            "INSERT INTO tasks(thread_id,title,cwd,priority,max_rounds,last_turn_id,state,"
+            "next_action_at,note,account_id,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,'pending',0,'检测到额度中断',?,?,?) "
+            "ON CONFLICT(thread_id) DO UPDATE SET state='pending', last_turn_id=excluded.last_turn_id,"
+            "next_action_at=0, resumed_turn_id='', last_error='', note='检测到新的额度中断',"
+            "updated_at=excluded.updated_at WHERE tasks.state='done' AND tasks.account_id=excluded.account_id "
+            "AND tasks.note IN ('最新 turn 已完成，无需续跑','续跑后的 turn 已完成') "
+            "AND tasks.last_turn_id<>excluded.last_turn_id AND tasks.updated_at<=?",
+            (candidate["thread_id"], candidate.get("title", ""), candidate.get("cwd", ""),
+             priority, max_rounds, candidate["turn_id"], account, now, now, candidate["failed_at"]),
+        ) == 1
+
     def update_task(self, task_id: int, **kw: Any) -> None:
         upd = {k: v for k, v in kw.items() if k in self.TASK_FIELDS}
         if not upd:
@@ -329,7 +347,7 @@ class Store:
         import datetime as _dt
         midnight = int(_dt.datetime(lt.tm_year, lt.tm_mon, lt.tm_mday).timestamp())
         row = self.one(
-            "SELECT COUNT(*) AS n FROM attempts WHERE started_at>=? AND outcome<>''",
+            "SELECT COUNT(*) AS n FROM attempts WHERE started_at>=? AND outcome NOT IN ('','busy','needs_wait')",
             (midnight,),
         )
         return int(row["n"]) if row else 0

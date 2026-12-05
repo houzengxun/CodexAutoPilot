@@ -139,15 +139,9 @@ def auto_import_loop(store: Store, stop: threading.Event) -> None:
             for c in detect.detect_all():
                 if lookback and (now - float(c.get("failed_at") or 0)) > lookback:
                     continue  # 陈旧中断不自动唤醒
-                if store.task_by_thread(c["thread_id"]):
-                    continue
-                store.upsert_task(
-                    c["thread_id"], title=c.get("title") or "", cwd=c.get("cwd") or "",
-                    priority=int(config.get("default_priority") or 5),
-                    max_rounds=int(config.get("max_rounds_default") or 12),
-                    last_turn_id=c["turn_id"], state="pending", next_action_at=0,
-                    note="自动导入（检测到额度中断）", account_id=acc)
-                added += 1
+                if store.enroll_interruption(c, acc, int(config.get("default_priority") or 5),
+                                             int(config.get("max_rounds_default") or 12)):
+                    added += 1
             if added:
                 store.event(f"自动导入 {added} 个额度中断任务", kind="task_import",
                             level="info")

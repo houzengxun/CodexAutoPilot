@@ -386,6 +386,15 @@ def detect_all() -> List[Dict[str, Any]]:
                     it.update({k: cur[k] for k in ("failed_at", "turn_id", "status")
                                if cur.get(k)})
                 merged[it["thread_id"]] = it
+    # Quota strings also occur in tool output and logs for unrelated IDs.
+    # Only the latest persisted failed turn is eligible for enrollment.
+    for tid, item in list(merged.items()):
+        latest = latest_turn(tid)
+        if (not latest or not latest["turn_id"] or latest["status"] != "failed"
+                or latest["reason"] != QUOTA_ERR_CODE or thread_exists(tid) is False):
+            del merged[tid]
+            continue
+        item.update(turn_id=latest["turn_id"], failed_at=latest["ts"])
     titles = thread_titles()
     for _c in merged.values():
         tid = str(_c.get("thread_id") or "")

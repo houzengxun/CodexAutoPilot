@@ -37,6 +37,23 @@ class ReleaseTests(Base):
         config.set_value("enabled", True)
         self.assertTrue(self.runtime().enabled)
 
+    def test_reenroll_only_new_failure_after_automatic_completion(self):
+        old = self.add_task(state=DONE, note="最新 turn 已完成，无需续跑")
+        candidate = dict(thread_id=self.tid, turn_id="new", failed_at=old["updated_at"] + 1)
+        self.assertTrue(self.store.enroll_interruption(candidate, "acct-A", 5, 12))
+        self.assertFalse(self.store.enroll_interruption(candidate, "acct-A", 5, 12))
+        self.store.update_task(old["id"], state=DONE, note="已取消")
+        candidate["turn_id"] = "later"
+        self.assertFalse(self.store.enroll_interruption(candidate, "acct-A", 5, 12))
+
+    def test_busy_does_not_consume_budget(self):
+        self.restored()
+        self.add_task(max_rounds=1)
+        with patch.object(self.chain, "resume", return_value=codex_adapter.Result(False, "cli", detail={"busy": True})):
+            self.tick()
+        self.assertEqual(self.task()["attempts"], 0)
+        self.assertEqual(self.store.resumes_today(), 0)
+
     def test_cli_dry_run_uses_snapshot(self):
         self.restored()
         task = self.add_task()
