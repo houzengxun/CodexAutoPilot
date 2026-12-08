@@ -16,7 +16,7 @@ import stat
 from typing import Any, Dict
 
 APP_NAME = "CodexAutoPilot"
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.2.2"
 BUNDLE_ID = "dev.local.codexautopilot"
 
 # ── 不可配置的红线 ────────────────────────────────────────────────

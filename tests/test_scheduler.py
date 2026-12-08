@@ -74,6 +74,15 @@ class Base(unittest.TestCase):
 
 
 class TestQuotaGate(Base):
+    def test_fresh_quota_can_recover_earlier_than_estimated_reset(self):
+        self.exhausted()
+        self.add_task()
+        self.tick()
+        self.assertGreater(self.task()["next_action_at"], self.now + 3000)
+        self.restored()
+        self.tick(offset=5)
+        self.assertEqual(len(self.chain.calls), 1)
+
     def test_waits_when_exhausted_and_never_sends(self):
         self.exhausted()
         self.add_task()

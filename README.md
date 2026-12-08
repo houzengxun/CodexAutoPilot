@@ -4,12 +4,12 @@
 
 ![使用虚构会话展示的本地控制台](docs/console.png)
 
-## 一键安装 · 0.2.1
+## 一键安装 · 0.2.2
 
 | 设备 | 下载 | 解压后双击 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon / Intel | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.1/CodexAutoPilot-0.2.1-macOS.zip) | `install.command` |
-| Windows 10/11 64 位 · x64 / ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.1/CodexAutoPilot-0.2.1-Windows.zip) | `Install.cmd` |
+| macOS 13+ · Apple Silicon / Intel | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.2/CodexAutoPilot-0.2.2-macOS.zip) | `install.command` |
+| Windows 10/11 64 位 · x64 / ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.2/CodexAutoPilot-0.2.2-Windows.zip) | `Install.cmd` |
 
 完整解压 ZIP 后双击安装入口。安装器自动选择架构，自带 Python，使用当前用户权限，启动后打开本地控制台。使用续跑功能前，请在本机安装并登录 Codex。macOS 使用原生窗口，Windows 使用默认浏览器，并添加开始菜单快捷方式和登录启动项。升级时再次运行新版安装器即可，配置和任务队列保存在用户数据目录。
 

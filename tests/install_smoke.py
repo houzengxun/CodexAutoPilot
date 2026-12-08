@@ -96,7 +96,7 @@ def run(archive, base, expected_arch):
         arch = subprocess.check_output([py, "-I", "-c", "import platform; print(platform.machine().lower())"], text=True).strip()
         assert arch == expected_arch, (arch, expected_arch)
         health = request("/api/health")
-        assert health["running"] and not health["enabled"] and Path(health["codex_home"]) == codex, health
+        assert health["running"] and not health["enabled"] and Path(health["codex_home"]).resolve() == codex.resolve(), health
         assert f"-{health['version']}-" in archive.name
         check_entries(root)
         return root, py, health

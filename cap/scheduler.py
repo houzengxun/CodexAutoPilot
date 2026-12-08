@@ -193,6 +193,7 @@ class Scheduler:
                               task["id"], tid)
                     return False
 
+        quota_wait_note = "额度耗尽，等待自然恢复"
         # 5) 额度闸门：耗尽就排队，等到恢复时间 + 缓冲 + 抖动
         if blocked and now < blocked:
             base = blocked + grace
@@ -202,16 +203,17 @@ class Scheduler:
             if task["state"] == WAITING and base - 1 <= cur <= base + jitter + 5:
                 return False
             nxt = int(base + random.uniform(0, jitter))
-            self.store.update_task(task["id"], state=WAITING, next_action_at=nxt,
-                                   note="额度耗尽，等待自然恢复")
+            self.store.update_task(task["id"], state=WAITING, next_action_at=nxt, note=quota_wait_note)
             self._log("info", "quota",
                       "额度不足，已排队至 "
                       + time.strftime("%m-%d %H:%M:%S", time.localtime(nxt)),
                       task["id"], tid)
             return False
 
-        # 6) 还没到允许时间
-        if now < float(task.get("next_action_at") or 0):
+        # Only the estimated quota-reset timer can be bypassed by a fresh online
+        # confirmation below. Keep the retry cooldowns and daily budget intact.
+        quota_wait = task["state"] == WAITING and task.get("note") == quota_wait_note
+        if not quota_wait and now < float(task.get("next_action_at") or 0):
             return False
 
         # 7) 指纹缺失 → 拒绝发送（防错发）
@@ -238,7 +240,8 @@ class Scheduler:
                      and (snap.get("primary") or snap.get("secondary") or snap.get("ordinary_usage_allowed") is True)
                      and (not snap.get("account_id") or snap["account_id"] == account))
         if not confirmed:
-            self.store.update_task(task["id"], state=WAITING, note="等待当前账号的在线额度确认")
+            if not quota_wait:
+                self.store.update_task(task["id"], state=WAITING, note="等待当前账号的在线额度确认")
             return False
 
         # 8.5) 执行器可用性：没有任何可用通道时只观察，不消耗轮次、不写占位
