@@ -1,81 +1,51 @@
-# CodexAutoPilot
+<p align="center"><img src="docs/app-icon.png" width="78" height="78" alt=""></p>
+<h1 align="center">CodexAutoPilot</h1>
+<p align="center"><strong>Codex 额度用完了？等额度恢复，把原来的会话接着跑。</strong></p>
+<p align="center">
+  <a href="https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-macOS.zip"><strong>下载 macOS 版</strong></a> ·
+  <a href="https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-Windows.zip"><strong>下载 Windows 版</strong></a> ·
+  <a href="https://github.com/houzengxun/CodexAutoPilot/releases/latest">版本说明</a>
+</p>
 
-在 macOS 和 Windows 上查看 Codex 订阅额度，把因额度耗尽而中断的会话加入队列。开启自动续跑后，工具等待额度恢复，核对账号和最新中断记录，再向原会话提交一轮继续请求。首次启动以及从 0.1.0 升级时，调度默认暂停。
+CodexAutoPilot 在本机监看 Codex 的 5 小时和每周额度。开启自动续跑后，它会记住因额度耗尽而中断的会话，等在线额度恢复，核对账号和中断记录，再向原会话发送继续请求。
 
-![使用虚构会话展示的本地控制台](docs/console.png)
+![控制台演示。左侧显示两个额度窗口的余量和重置时间，右侧显示哪些会话在等待额度、已排入 Codex 或已完成。](docs/console.png)
 
-## 一键安装 · 0.2.3
+*控制台实拍，使用虚构会话。图中每周额度仍有余量，但 5 小时额度已用尽，因此会话继续等待。*
 
-| 设备 | 下载 | 解压后双击 |
+## 安装与首次启动
+
+| 你的设备 | 下载 v0.2.3 | 完整解压后双击 |
 | --- | --- | --- |
-| macOS 13+ · Apple 芯片（M 系列） | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-macOS.zip) | `install.command` |
-| Windows 10/11 64 位 · x64 / ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-Windows.zip) | `Install.cmd` |
+| Apple 芯片 Mac（M 系列），macOS 13 或更新版本 | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-macOS.zip) | `install.command` |
+| Windows 10 / 11，x64 或 ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-Windows.zip) | `Install.cmd` |
 
-完整解压 ZIP 后双击安装入口。安装器自动选择架构，自带 Python，使用当前用户权限，启动后打开本地控制台。使用续跑功能前，请在本机安装并登录 Codex。macOS 使用原生窗口，Windows 使用默认浏览器，并添加开始菜单快捷方式和登录启动项。升级时再次运行新版安装器即可，配置和任务队列保存在用户数据目录。
+1. 在这台电脑上安装并登录 Codex，打开一次你要继续的会话。
+2. 解压并运行上表中的安装入口。安装包自带 Python。Mac 会打开桌面窗口，Windows 会在默认浏览器中打开本机控制台。
+3. 核对控制台里的账号和额度，点击 **启动**。要让新的额度中断自动进入队列，在右上角 **设置** 中勾选 **自动导入额度中断的会话**。
 
-下载包采用社区发行方式。macOS 桌面壳使用本地签名，Windows 入口为命令脚本，首次运行可能需要在系统提示中确认来源。发布页提供 SHA256SUMS.txt。运行时来自 [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261201)，保留压缩包内的许可证。
+## 哪些会话会继续？
 
-Windows 数据目录为 `%LOCALAPPDATA%\CodexAutoPilot`。登录状态、额度和子会话协议随 Codex 版本变化。若使用自定义 CLI 位置，可将 CODEX_BIN 设置为本机 codex.exe 的完整路径后重新启动。
+设置里会列出检测到的额度中断。只想接着做某个任务，可以按标题和工作目录找到它，点该行的 **导入**。想让工具持续接管后续中断，就打开自动导入。首次安装时，自动导入和自动调度均默认关闭。
 
-安装包目录中也提供命令行入口。macOS 用 `./cap status`，Windows PowerShell 用 `.\cap.cmd status`。把 `status` 换成 `uninstall` 可停止后台并移除登录启动项，保留本机任务数据。
+<img src="docs/auto-import.png" width="372" alt="设置中的自动导入开关，以及两个可按会话标题和工作目录逐个导入的候选任务">
 
-## 确认这台机器可以续跑
+## 如何确认已经续上？
 
-1. 在这台电脑上打开并登录 Codex，打开一次需要续跑的会话。
-2. 在 CodexAutoPilot 控制台核对账号和在线额度，点「启动」。需要自动接管新中断时，打开「自动导入」。只有这两项都开启，新的额度中断才会自动入队并发送。
-3. 在任务队列查看进度。「已排入 Codex」表示续跑消息已交给原会话；等本机观察到新一轮完成，任务才显示「已完成」。可在任务详情查看执行通道和最近的错误。
+| 队列状态 | 此时发生了什么 |
+| --- | --- |
+| **等待额度** | 会话已登记。工具等待在线额度恢复，并在发送前复核账号和最新一轮的中断原因。 |
+| **已排入 Codex** | 桌面端正占用原会话，支持排队的 Codex CLI 已接收继续请求。回执会保存在本机，重启后仍能跟踪。 |
+| **已完成** | 工具从本机会话记录确认最新一轮已经结束。 |
 
-桌面端占用原会话时，新版会尝试使用当前 Codex CLI 的 `queue --resume` 命令。收到入队回执后会持续观察，跨重启也会保留记录。旧版 CLI 缺少此命令时会等待会话释放；更新 Codex 或在占用它的客户端关闭该会话后可以继续。登录启动后，电脑需要保持唤醒、联网，且本机 Codex 可以读取同一账号和会话历史。
+把指针移到会话行，点 **查看**，就能看到上次通过哪种方式发送、尝试了几次，以及最近的错误。下图中的请求已经送达，正在等待原会话处理。
 
-## macOS 从源码安装
+<img src="docs/queued-session.png" width="662" alt="展开的会话详情，显示尝试 1 次、cli_queue 已接收续跑消息，并在等待原会话执行">
 
-需要搭载 Apple 芯片的 Mac、macOS 13 或更高版本、Python 3.10 或更高版本，以及已登录的 Codex。Python 后端仅使用标准库。可选桌面壳需要 macOS 13+ 和 Xcode 命令行工具，构建目标为 arm64。
+续跑时电脑需要保持唤醒、联网，并登录同一 Codex 账号。点击 **停止** 可暂停后续调度。若旧版 Codex CLI 缺少排队命令，可更新 Codex，或关闭占用该会话的客户端后再继续。
 
-从本仓库下载源码或使用 GitHub 的 Code 菜单克隆，然后在源码目录运行：
+## 文档与验证
 
-```sh
-./bin/cap setup
-./bin/cap status
-```
-
-也可以双击 install.command。安装器会探测 CLI、读取额度、安装当前用户的 LaunchAgent，并在具备构建工具时生成桌面 App。请将源码放在长期保留的位置，LaunchAgent 会使用这个目录。运行 status 可查看实际控制台地址，默认端口为 8787，端口占用时自动顺延。
-
-## 从观察到续跑
-
-1. 在控制台查看额度，或运行 `./bin/cap detect` 列出中断记录。
-2. 用 `./bin/cap add <thread_id>` 选择要接管的会话。自动导入默认关闭。
-3. 运行 `./bin/cap once --dry-run` 预演一轮。符合派发条件的计划会追加到数据目录的 `dry_run_sent.jsonl`，正式队列的轮次和占位记录保持原值。
-4. 用 `./bin/cap once` 手动执行一次调度，或在控制台点「启动」持续调度。点「停止」暂停后续调度，启停选择会保存在本机。已经送达 Codex 的一轮会继续执行。
-
-```sh
-./bin/cap tasks
-./bin/cap priority <ID> 9
-./bin/cap pause <ID>
-./bin/cap resume <ID>
-./bin/cap config show
-./bin/cap doctor
-./bin/cap logs -n 80
-./bin/cap uninstall
-```
-
-uninstall 会卸载 LaunchAgent，保留本机队列和配置。默认并发数为 1，每个任务最多尝试 12 轮，每日上限为 40 次。
-
-## 数据与兼容性
-
-额度读取优先使用 Codex app-server，其次向 chatgpt.com 的额度接口提交当前 access token，离线时可以展示本地 rollout 或缓存。自动派发要求当前账号与任务绑定一致、在线额度已确认、最新一轮仍为额度中断。订阅读数与本地状态库的格式取决于所安装的 Codex 版本。
-
-本工具读取 CODEX_HOME（默认 ~/.codex）中的登录状态、会话记录和 SQLite 文件。登录续期由 Codex 管理。macOS 的队列、事件、演练记录及配置位于 `~/Library/Application Support/CodexAutoPilot`，Windows 位于 `%LOCALAPPDATA%\CodexAutoPilot`。Web 控制台监听本机回环地址。分享日志或截图前请检查会话标题、路径和账号字段。
-
-发送超时会进入核对阶段。观察到新一轮后按其状态更新；超过核对期限仍无法确认时，任务显示失败并保留不确定记录。请先打开原会话核实进度，再决定是否人工重试。多代理子会话可能需要从父会话继续。
-
-## 本地验证和演示
-
-```sh
-python3 -m unittest discover -v
-python3 tests/integration_live.py
-python3 tools/mock-serve.py --port 8877
-```
-
-集成测试使用临时目录、假 Codex 子进程、SQLite 和本地随机端口。最后一条命令启动独立演示控制台，使用虚构的会话和额度。
-
-本项目采用 [MIT 许可证](LICENSE)。
+- [使用手册](https://github.com/houzengxun/CodexAutoPilot/blob/main/docs/guide.md)涵盖升级、卸载、数据目录、命令行、源码安装与本地演示。
+- [v0.2.3 安装测试](https://github.com/houzengxun/CodexAutoPilot/actions/runs/48049373701)覆盖 Apple 芯片 Mac、Windows x64 和 Windows ARM64，验证安装、升级保留队列、模拟额度恢复后续跑一次及卸载。
+- [发布页](https://github.com/houzengxun/CodexAutoPilot/releases/latest)提供安装包与 SHA256 校验清单。项目采用 [MIT 许可证](LICENSE)。
