@@ -1,5 +1,5 @@
-CodexAutoPilot 0.2.2
+CodexAutoPilot 0.2.3
 
 从 GitHub Releases 下载 macOS 或 Windows 安装包，完整解压。
-Mac 双击 install.command，Windows 双击 Install.cmd。
+Apple 芯片 Mac（macOS 13+）双击 install.command，Windows 双击 Install.cmd。
 安装后打开本地控制台，自动调度默认暂停。详细步骤见 README.md。

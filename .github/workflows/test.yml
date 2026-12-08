@@ -7,7 +7,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - {os: macos-15, platform: macOS}
+          - {os: macos-26, platform: macOS}
           - {os: windows-2022, platform: Windows}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -28,8 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-15, platform: macOS, arch: arm64}
-          - {os: macos-15-intel, platform: macOS, arch: x86_64}
+          - {os: macos-26, platform: macOS, arch: arm64}
           - {os: windows-2022, platform: Windows, arch: amd64}
           - {os: windows-11-arm, platform: Windows, arch: arm64}
     runs-on: ${{ matrix.os }}
@@ -73,4 +72,4 @@ jobs:
         run: |
           cd assets
           sha256sum *.zip > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "CodexAutoPilot $GITHUB_REF_NAME" --notes '下载对应系统的 ZIP，完整解压后双击 install.command（macOS）或 Install.cmd（Windows）。安装器会选择本机架构，Python 已随包提供。'
+          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "CodexAutoPilot $GITHUB_REF_NAME" --notes 'macOS 13+ 支持 Apple 芯片，Windows 支持 x64 和 ARM64。完整解压对应的 ZIP 后双击 install.command（Mac）或 Install.cmd（Windows）。Python 已随包提供。'

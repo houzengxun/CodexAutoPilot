@@ -352,6 +352,11 @@ def cmd_setup(args) -> int:
     """首次适配：把「这台电脑」的实际情况写进配置，装 LaunchAgent，能建 App 就建。"""
     import platform
     ok = True
+    if sys.platform == "darwin" and subprocess.run(
+        ["/usr/sbin/sysctl", "-in", "hw.optional.arm64"], capture_output=True, text=True
+    ).stdout.strip() != "1":
+        print("此版本需要搭载 Apple 芯片（M 系列）的 Mac。", file=sys.stderr)
+        return 1
     print("CodexAutoPilot 首次适配\n" + "─" * 46)
 
     def row(label, value, good=True):

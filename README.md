@@ -4,12 +4,12 @@
 
 ![使用虚构会话展示的本地控制台](docs/console.png)
 
-## 一键安装 · 0.2.2
+## 一键安装 · 0.2.3
 
 | 设备 | 下载 | 解压后双击 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon / Intel | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.2/CodexAutoPilot-0.2.2-macOS.zip) | `install.command` |
-| Windows 10/11 64 位 · x64 / ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.2/CodexAutoPilot-0.2.2-Windows.zip) | `Install.cmd` |
+| macOS 13+ · Apple 芯片（M 系列） | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-macOS.zip) | `install.command` |
+| Windows 10/11 64 位 · x64 / ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-Windows.zip) | `Install.cmd` |
 
 完整解压 ZIP 后双击安装入口。安装器自动选择架构，自带 Python，使用当前用户权限，启动后打开本地控制台。使用续跑功能前，请在本机安装并登录 Codex。macOS 使用原生窗口，Windows 使用默认浏览器，并添加开始菜单快捷方式和登录启动项。升级时再次运行新版安装器即可，配置和任务队列保存在用户数据目录。
 
@@ -29,7 +29,7 @@ Windows 数据目录为 `%LOCALAPPDATA%\CodexAutoPilot`。登录状态、额度�
 
 ## macOS 从源码安装
 
-需要 macOS、Python 3.10 或更高版本，以及已登录的 Codex。Python 后端仅使用标准库。可选桌面壳需要 macOS 13+ 和 Xcode 命令行工具，构建脚本面向本机 CPU 架构。已在 Apple Silicon 上构建。
+需要搭载 Apple 芯片的 Mac、macOS 13 或更高版本、Python 3.10 或更高版本，以及已登录的 Codex。Python 后端仅使用标准库。可选桌面壳需要 macOS 13+ 和 Xcode 命令行工具，构建目标为 arm64。
 
 从本仓库下载源码或使用 GitHub 的 Code 菜单克隆，然后在源码目录运行：
 

@@ -15,8 +15,7 @@ from cap.config import APP_VERSION
 
 BUILD = "20261201"
 DIGEST = {
-    "macOS": {"aarch64": "268742d897c489ab565f7d6d00079ddf27cf5960abae4901dfb9abe51a774474",
-              "x86_64": "da5273ffab2c8ea9dcade58c3f9fbf9df8cc43c7838b7d1e65b0a00b8c2e4e06"},
+    "macOS": {"aarch64": "268742d897c489ab565f7d6d00079ddf27cf5960abae4901dfb9abe51a774474"},
     "Windows": {"aarch64": "bd6bf7cf6b5f7761336a0ea42cd7c054fe305932a0b0d9a3395d71c08817b145",
                 "x86_64": "cf57a88854708ab4db73fbc025cad94bc690edf199302e64c6dcad5723417382"},
 }
@@ -41,17 +40,6 @@ def build(platform, cache, dest):
         shutil.copy(ROOT / "packaging" / ("cap.cmd" if windows else "cap"), stage)
         if not windows:
             subprocess.run([str(ROOT / "app/build-app.sh"), str(payload)], check=True)
-            shell = payload / "CodexAutoPilot.app/Contents/MacOS/CodexAutoPilot"
-            native = subprocess.check_output(["uname", "-m"], text=True).strip()
-            other = "x86_64" if native == "arm64" else "arm64"
-            thin = Path(temp) / other
-            subprocess.run(["swiftc", "-O", "-swift-version", "5", "-target", other + "-apple-macos13.0",
-                            "-framework", "Cocoa", "-framework", "WebKit", "-o", str(thin),
-                            str(ROOT / "app/CodexAutoPilotWindow.swift")], check=True)
-            fat = Path(temp) / "universal"
-            subprocess.run(["lipo", "-create", str(shell), str(thin), "-output", str(fat)], check=True)
-            shutil.copy2(fat, shell)
-            subprocess.run(["codesign", "--force", "--sign", "-", str(payload / "CodexAutoPilot.app")], check=True)
         target = "pc-windows-msvc" if windows else "apple-darwin"
         runtimes = stage / "runtime"
         runtimes.mkdir()

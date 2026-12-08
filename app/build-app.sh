@@ -14,7 +14,7 @@ m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', p.read_text())
 print(m.group(1) if m else "0.1.0")
 PY
 )
-ARCH=$(uname -m)
+ARCH=arm64
 OUT_DIR="${1:-$HOME/Desktop}"
 [ "${1:-}" = "--no-icon" ] && OUT_DIR="$HOME/Desktop"
 WITH_ICON=1
