@@ -167,6 +167,12 @@ class Api:
         elif action == "stop":
             config.set_value("enabled", False)
             self.store.event("调度已暂停（不会发送任何续跑）", kind="control", level="warn")
+        elif action == "auto_import":
+            enabled = body.get("enabled")
+            if not isinstance(enabled, bool):
+                return 400, {"error": "enabled 必须是布尔值"}
+            config.set_value("auto_import", enabled)
+            self.store.event("已开启自动导入" if enabled else "已关闭自动导入", kind="control")
         elif action == "refresh_quota":
             snap = self.runtime.quota_view(force=True)
             return 200, {"quota": snap}

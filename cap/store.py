@@ -329,11 +329,27 @@ class Store:
             return int(cur.lastrowid or 0)
 
     def finish_attempt(self, attempt_id: int, outcome: str, turn_id: str = "",
-                       message: str = "") -> None:
+                       message: str = "", executor: Optional[str] = None) -> None:
         self.exec(
-            "UPDATE attempts SET ended_at=?,outcome=?,turn_id=?,message=? WHERE id=?",
-            (int(time.time()), outcome, turn_id, message[:2000], attempt_id),
+            "UPDATE attempts SET ended_at=?,outcome=?,turn_id=?,message=?,"
+            "executor=COALESCE(?,executor) WHERE id=?",
+            (int(time.time()), outcome, turn_id, message[:2000], executor, attempt_id),
         )
+
+    def record_queued(self, task, attempt_id, result, check_at: int) -> None:
+        """Commit the acknowledged Codex queue receipt before polling for a new turn."""
+        now = int(time.time())
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE attempts SET ended_at=?,outcome='queued',executor=?,message=? WHERE id=?",
+                (now, result.executor, result.message[:2000], attempt_id))
+            self._conn.execute(
+                "UPDATE resume_claims SET result='queued',executor=? WHERE thread_id=? AND source_turn_id=?",
+                (result.executor, task["thread_id"], task["last_turn_id"]))
+            self._conn.execute(
+                "UPDATE tasks SET state='queued',note=?,last_error='',resumed_turn_id='',"
+                "next_action_at=?,updated_at=? WHERE id=?",
+                (result.message, check_at, now, task["id"]))
 
     def attempts_of(self, task_id: int, limit: int = 20) -> List[Dict[str, Any]]:
         return [dict(r) for r in self.q(

@@ -3,15 +3,35 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - {os: macos-15, platform: macOS}
+          - {os: windows-2022, platform: Windows}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python packaging/build.py ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*.zip
+          if-no-files-found: error
   installer:
+    needs: package
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-15, platform: macOS, asset: mac}
-          - {os: macos-15-intel, platform: macOS, asset: intel}
-          - {os: windows-2022, platform: Windows, asset: win}
-          - {os: windows-11-arm, platform: Windows, asset: winarm}
+          - {os: macos-15, platform: macOS, arch: arm64}
+          - {os: macos-15-intel, platform: macOS, arch: x86_64}
+          - {os: windows-2022, platform: Windows, arch: amd64}
+          - {os: windows-11-arm, platform: Windows, arch: arm64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
@@ -23,14 +43,19 @@ jobs:
           python-version: '3.13'
       - run: python -m unittest discover -v
       - run: python tests/integration_live.py
-      - run: python packaging/build.py ${{ matrix.platform }}
-      - name: Install, upgrade and uninstall from ZIP
-        run: python tests/install_smoke.py
-      - uses: actions/upload-artifact@v4
-        if: matrix.asset == 'mac' || matrix.asset == 'win'
+      - uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.platform }}
-          path: dist/*.zip
+          path: dist
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Windows'
+        with:
+          node-version: '22'
+      - name: Install official Codex CLI for native discovery check
+        if: runner.os == 'Windows'
+        run: npm install --global --include=optional @openai/codex@0.120.0
+      - name: Verify native install, simulated resume, upgrade and uninstall
+        run: python tests/install_smoke.py ${{ matrix.arch }}
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: installer

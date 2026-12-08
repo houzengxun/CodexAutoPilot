@@ -4,11 +4,13 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import platform
 import queue
 import re
 import shutil
 import socket
 import stat
+import sys
 import subprocess
 import threading
 import time
@@ -17,73 +19,62 @@ from typing import Any, Dict, List, Optional
 
 from . import config
 
-# Codex 已经并入 ChatGPT 桌面端：内置 CLI 藏在 app bundle 里
-# （Contents/Resources/codex-cli/bin/codex → CodexCLI.app/Contents/MacOS/codex）。
-# 因此「没装 codex」是伪命题，只要装了桌面端就有官方 CLI 可用。
-APP_CLI_SUFFIX = os.path.join("Contents", "Resources", "codex-cli", "bin", "codex")
 APP_NAMES = ("ChatGPT.app", "Codex.app")
-APP_SEARCH_ROOTS = [
-    "/Applications",
-    str(config.HOME / "Applications"),
-    str(config.HOME / "Desktop"),
-    str(config.HOME / "Downloads"),
-]
-
-CANDIDATE_BIN = [
-    "codex",
-    "/opt/homebrew/bin/codex",
-    "/usr/local/bin/codex",
-    str(config.HOME / ".local/bin/codex"),
-    str(config.HOME / ".bun/bin/codex"),
-]
+APP_SEARCH_ROOTS = (
+    Path("/Applications"),
+    config.HOME / "Applications",
+    config.HOME / "Desktop",
+    config.HOME / "Downloads",
+)
+MAC_CLI_PATHS = (
+    "Contents/Resources/codex-cli/bin/codex",
+    "Contents/Resources/codex",
+)
+CANDIDATE_BIN = (
+    Path("/opt/homebrew/bin/codex"),
+    Path("/usr/local/bin/codex"),
+    config.HOME / ".local/bin/codex",
+    config.HOME / ".bun/bin/codex",
+)
 
 _app_bin_cache: Dict[str, Any] = {"path": None, "at": 0.0}
 
 
-def find_app_bundle() -> Optional[str]:
-    """定位 ChatGPT/Codex 桌面端 bundle（含用户自定义位置）。"""
+def _executable(path) -> bool:
+    return bool(path and os.path.isfile(path) and os.access(path, os.X_OK))
+
+
+def _mac_bundles():
     for root in APP_SEARCH_ROOTS:
         for name in APP_NAMES:
-            app = os.path.join(root, name)
-            if os.path.isdir(app):
-                return app
-    # 装在别处时用 Spotlight 兜底（本机实测 ~50ms）
+            yield Path(root) / name
+    # Spotlight can find apps installed outside the standard locations.
     for name in APP_NAMES:
         try:
-            out = subprocess.run(["/usr/bin/mdfind", "-name", name],
-                                 capture_output=True, text=True, timeout=8).stdout
-        except Exception:
+            result = subprocess.run(["/usr/bin/mdfind", "-name", name],
+                                    capture_output=True, encoding="utf-8", errors="replace",
+                                    timeout=8)
+        except (OSError, subprocess.TimeoutExpired):
             continue
-        for line in out.splitlines():
-            line = line.strip()
-            if line.endswith("/" + name) and os.path.isdir(line):
-                return line
-    return None
+        for line in result.stdout.splitlines():
+            app = Path(line)
+            if app.name == name:
+                yield app
 
 
 def find_bundled_codex() -> Optional[str]:
-    """app bundle 里的官方 CLI；60s 内缓存，避免每次调度都扫盘。"""
-    now = time.time()
-    if _app_bin_cache["at"] and now - _app_bin_cache["at"] < 60:
-        return _app_bin_cache["path"]
-    found = None
-    for root in APP_SEARCH_ROOTS:
-        for name in APP_NAMES:
-            cand = os.path.join(root, name, APP_CLI_SUFFIX)
-            if os.path.exists(cand):
-                found = cand
-                break
-        if found:
-            break
-    if not found:
-        app = find_app_bundle()
-        if app:
-            cand = os.path.join(app, APP_CLI_SUFFIX)
-            if os.path.exists(cand):
-                found = cand
-    _app_bin_cache["path"] = found
-    _app_bin_cache["at"] = now
-    return found
+    now = time.monotonic()
+    cached = _app_bin_cache["path"]
+    if now - _app_bin_cache["at"] < 60 and _app_bin_cache["at"] and (not cached or _executable(cached)):
+        return cached
+    for app in _mac_bundles():
+        for relative in MAC_CLI_PATHS:
+            candidate = app / relative
+            if _executable(candidate):
+                _app_bin_cache.update(path=str(candidate), at=now)
+                return str(candidate)
+    _app_bin_cache.update(path=None, at=now)
+    return None
 
 
 BUSY_RE = re.compile(r"already has an active writer|thread-store conflict|already open in another", re.I)
@@ -116,50 +107,93 @@ class Result:
                 "message": self.message, "detail": self.detail}
 
 
-def find_codex() -> Optional[str]:
-    cfg = config.get("codex_bin", "auto")
-    if cfg and cfg != "auto":
-        if os.path.isfile(cfg):
-            return cfg
-    env = os.environ.get("CODEX_BIN")
-    if env and os.path.exists(env):
-        return env
-    if os.name == "nt":
-        found = shutil.which("codex.exe")
-        if found:
-            return found
-        patterns = [
-            (Path(os.environ.get("APPDATA", config.HOME)) / "npm/node_modules/@openai/codex",
-             "**/vendor/*-pc-windows-msvc/codex/codex.exe"),
-            (Path(os.environ.get("LOCALAPPDATA", config.HOME)) / "Microsoft/WindowsApps",
-             "OpenAI.Codex*/codex.exe"),
-        ]
-        for root, pattern in patterns:
-            for candidate in root.glob(pattern):
-                if candidate.is_file():
-                    return str(candidate)
-        # The Store app may expose the executable only inside its registered package.
-        try:
-            query = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation"], capture_output=True,
-                text=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
-            for location in query.stdout.splitlines():
-                for rel in ("app/resources/codex.exe", "resources/codex.exe"):
-                    candidate = Path(location) / rel
-                    if candidate.is_file():
-                        return str(candidate)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+def _npm_binary(package: Path, windows: bool) -> Optional[str]:
+    # npm may nest its platform-specific optional dependency or hoist it next
+    # to @openai/codex. Older releases put the executable in codex/ instead of bin/.
+    arch = platform.machine().lower()
+    if arch not in ("amd64", "x86_64", "arm64", "aarch64"):
         return None
-    found = shutil.which("codex")
+    targets = ("arm64", "x64") if arch in ("arm64", "aarch64") else ("x64",)
+    os_name, triple_suffix, filename = (("win32", "pc-windows-msvc", "codex.exe") if windows
+                                        else ("darwin", "apple-darwin", "codex"))
+    for target in targets:
+        platform_package = f"codex-{os_name}-{target}"
+        triple = ("aarch64" if target == "arm64" else "x86_64") + "-" + triple_suffix
+        for root in (package / "node_modules/@openai" / platform_package,
+                     package.parent / platform_package, package):
+            for layout in ("bin", "codex"):
+                candidate = root / "vendor" / triple / layout / filename
+                if _executable(candidate):
+                    return str(candidate)
+    return None
+
+
+def _windows_codex() -> Optional[str]:
+    found = shutil.which("codex.exe")
     if found:
         return found
-    bundled = find_bundled_codex()
-    if bundled:
-        return bundled
-    for cand in CANDIDATE_BIN:
-        if cand and os.path.exists(cand):
-            return cand
+    # Resolve the native binary behind npm's .cmd shim. Prefixes need not be
+    # in %APPDATA%, and commands sent to Codex must not go through cmd.exe.
+    shim = shutil.which("codex.cmd")
+    prefixes = []
+    if shim:
+        prefixes.append(Path(shim).parent)
+    if os.environ.get("NPM_CONFIG_PREFIX"):
+        prefixes.append(Path(os.environ["NPM_CONFIG_PREFIX"]))
+    prefixes.append(Path(os.environ.get("APPDATA", config.HOME)) / "npm")
+    for prefix in dict.fromkeys(prefixes):
+        found = _npm_binary(prefix / "node_modules/@openai/codex", windows=True)
+        if found:
+            return found
+    aliases = Path(os.environ.get("LOCALAPPDATA", config.HOME)) / "Microsoft/WindowsApps"
+    for candidate in aliases.glob("OpenAI.Codex*/codex.exe"):
+        if _executable(candidate):
+            return str(candidate)
+    # Ask for the registered package so upgrades and custom Store volumes work.
+    try:
+        query = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+            "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
+            "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation"], capture_output=True,
+            encoding="utf-8", errors="replace", timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for location in query.stdout.splitlines():
+            if not location.strip():
+                continue
+            for rel in ("app/resources/codex.exe", "resources/codex.exe"):
+                candidate = Path(location.strip()) / rel
+                if _executable(candidate):
+                    return str(candidate)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def _mac_entry(candidate: str) -> str:
+    # launchd may have no node on PATH even when a global npm shim exists.
+    resolved = Path(candidate).resolve()
+    if resolved.name == "codex.js" and resolved.parent.name == "bin":
+        native = _npm_binary(resolved.parent.parent, windows=False)
+        if native:
+            return native
+    return candidate
+
+
+def find_codex() -> Optional[str]:
+    for override in (config.get("codex_bin", "auto"), os.environ.get("CODEX_BIN")):
+        if override and override != "auto" and _executable(override):
+            return str(Path(override).absolute())
+    if os.name == "nt":
+        return _windows_codex()
+    found = shutil.which("codex")
+    if found:
+        return _mac_entry(found) if sys.platform == "darwin" else found
+    if sys.platform == "darwin":
+        bundled = find_bundled_codex()
+        if bundled:
+            return bundled
+    for candidate in CANDIDATE_BIN:
+        if _executable(candidate):
+            return _mac_entry(str(candidate)) if sys.platform == "darwin" else str(candidate)
     return None
 
 
@@ -179,7 +213,7 @@ class AppServerExecutor:
 
     # -- 生命周期 --
     def available(self) -> bool:
-        return bool(self.bin and os.path.exists(self.bin))
+        return _executable(self.bin)
 
     def _start(self) -> None:
         if self._proc and self._proc.poll() is None:
@@ -327,7 +361,8 @@ class AppServerExecutor:
         try:
             self._try_methods("thread_open", opens, timeout=30)
         except Exception as e:  # noqa: BLE001
-            return Result(False, self.name, message=f"打开会话失败：{e}")
+            return Result(False, self.name, message=f"打开会话失败：{e}",
+                          detail={"busy": isinstance(e, MethodError) and is_busy_error(str(e))})
 
         params = {"threadId": thread_id, "input": [], "clientUserMessageId": str(uuid.uuid4())}
         try:
@@ -415,7 +450,7 @@ class CliExecutor:
         self.bin = bin_path
 
     def available(self) -> bool:
-        return bool(self.bin and os.path.exists(self.bin))
+        return _executable(self.bin)
 
     def resume(self, thread_id: str, prompt: str, cwd: str = "") -> Result:
         if not self.available():
@@ -440,7 +475,21 @@ class CliExecutor:
         if is_subagent_thread(last):
             return Result(False, "cli", message="这是多代理子会话，需先续它的父会话",
                           detail={"unsupported": True, "raw": last[-400:]})
-        if is_busy_error(last):
+        errors = last
+        started = False
+        for line in p.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind in ("turn.started", "turn.completed", "item.started", "item.completed"):
+                started = True
+            if kind in ("error", "turn.failed"):
+                errors += "\n" + str(event.get("error") or event.get("message") or "")[-500:]
+        if is_busy_error(errors) and not started:
             return Result(False, "cli", message="会话正被 ChatGPT 占用，稍后重试",
                           detail={"busy": True, "raw": last[-400:]})
         if "usage limit" in last.lower() or "usageLimitExceeded" in last:
@@ -448,6 +497,45 @@ class CliExecutor:
                           detail={"needs_wait": True})
         syntax_error = p.returncode == 2 and "Usage: " in p.stderr
         return Result(False, self.name, message=f"CLI 失败：{last}", detail={"uncertain": not syntax_error})
+
+    def queue_if_supported(self, thread_id: str, prompt: str, cwd: str = "") -> Optional[Result]:
+        """Queue only on a named UUID after an explicit, pre-delivery writer conflict."""
+        try:
+            if str(uuid.UUID(thread_id)) != thread_id.lower():
+                return None
+        except (ValueError, AttributeError):
+            return None
+        run_args = dict(cwd=cwd or str(config.HOME), capture_output=True, encoding="utf-8",
+                        errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            help_result = subprocess.run([self.bin, "queue", "--help"], timeout=8, **run_args)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if help_result.returncode or not all(re.search(r"(?<![\w-])" + flag + r"\b", help_result.stdout)
+                                             for flag in ("--thread", "--message", "--resume")):
+            return None
+        try:
+            queued = subprocess.run([self.bin, "queue", "--thread", thread_id,
+                                     "--message=" + prompt, "--resume"], timeout=30, **run_args)
+        except OSError:
+            return None  # Process creation failed before delivery.
+        except subprocess.TimeoutExpired:
+            return Result(False, "cli_queue", message="Codex 消息入队超时，等待核对",
+                          detail={"uncertain": True})
+        if queued.returncode:
+            return Result(False, "cli_queue", message="Codex 消息入队结果未知，等待核对",
+                          detail={"uncertain": True})
+        detail = {"queued": True}
+        confirmation = re.search(r"Queued message ([0-9a-f-]{36}) for thread ([0-9a-f-]{36})",
+                                 queued.stdout, flags=re.IGNORECASE)
+        if confirmation:
+            if confirmation.group(2).lower() != thread_id.lower():
+                return Result(False, "cli_queue", message="Codex 返回的队列会话不一致，等待核对",
+                              detail={"uncertain": True})
+            detail["queue_message_id"] = confirmation.group(1)
+        # --resume is best effort. Even if there is no shared daemon, the
+        # owning client may consume the message later. Never send a second copy.
+        return Result(True, "cli_queue", message="续跑消息已加入原会话队列，等待执行", detail=detail)
 
     @staticmethod
     def _extract_turn(stdout: str) -> str:
@@ -538,6 +626,11 @@ class ExecutorChain:
                 return Result(False, name, message="这是多代理子会话，需先续它的父会话",
                               detail={"unsupported": True, "chain": tried})
             if res.detail.get("busy") or is_busy_error(res.message):
+                if res.detail.get("busy") and self.cli and self.cli.available():
+                    queued = self.cli.queue_if_supported(thread_id, prompt, cwd)
+                    if queued is not None:
+                        queued.detail["chain"] = tried
+                        return queued
                 return Result(False, name, message="会话正被 ChatGPT 占用，稍后重试",
                               detail={"busy": True, "chain": tried})
             if res.detail.get("needs_wait"):

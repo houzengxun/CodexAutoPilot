@@ -114,9 +114,12 @@ class Runtime:
 
     def one_tick(self) -> None:
         with self._lock:
-            if not self.chain.bin and time.monotonic() - self._last_probe >= 60:
-                self.chain.refresh()
+            if time.monotonic() - self._last_probe >= 60:
                 self._last_probe = time.monotonic()
+                if not self.chain.cli or not self.chain.cli.available():
+                    # Installer upgrades can move the CLI while a turn is in progress.
+                    if not self.chain.app_server or not self.chain.app_server.is_running():
+                        self.chain.refresh()
             if not self.enabled:
                 self._refresh_quota_bg()
                 return

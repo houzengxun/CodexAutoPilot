@@ -146,7 +146,7 @@
             </svg>
           </div>
           <p class="empty-title">队列空闲</p>
-          <p class="empty-hint">守护进程检测到额度中断会自动纳管会话；也可以在设置里导入候选。</p>
+          <p class="empty-hint">打开设置可以导入额度中断的会话，或开启自动导入。</p>
         </div>
       </section>
 
@@ -180,6 +180,10 @@
     <button class="btn btn-icon" id="btn-drawer-close" type="button" aria-label="关闭设置" title="关闭（Esc）">✕</button>
   </div>
   <div class="drawer-body">
+    <section class="drawer-section" aria-label="自动导入">
+      <label><input id="auto-import" type="checkbox" disabled> 自动导入额度中断的会话</label>
+      <p class="drawer-hint">调度启动后，队列中的会话会在额度恢复后自动续跑。</p>
+    </section>
     <section class="drawer-section" aria-labelledby="cand-title">
       <div class="drawer-sec-head">
         <h3 id="cand-title">待导入候选</h3>

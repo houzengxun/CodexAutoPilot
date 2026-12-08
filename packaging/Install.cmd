@@ -1,6 +1,8 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-cd /d "%~dp0" || exit /b 1
+pushd "%~dp0" || exit /b 1
+set "PYTHONHOME="
+set "PYTHONPATH="
 set "CPU=%PROCESSOR_ARCHITECTURE%"
 if defined PROCESSOR_ARCHITEW6432 set "CPU=%PROCESSOR_ARCHITEW6432%"
 set "ARCH="
@@ -12,14 +14,18 @@ powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $stream=[IO.F
 if errorlevel 1 goto fail
 set "STAGE=%TEMP%\cap-install-%RANDOM%-%RANDOM%"
 mkdir "%STAGE%" || goto fail
-tar.exe -xzf "%CAP_ARCHIVE%" -C "%STAGE%" || goto fail
+tar.exe -xzf "%CAP_ARCHIVE%" -C "%STAGE%"
+if errorlevel 1 goto cleanup
 set "PYTHONUTF8=1"
 "%STAGE%\python\python.exe" -I prepare.py %*
+:cleanup
 set "RC=%ERRORLEVEL%"
 rmdir /s /q "%STAGE%"
 if not "%RC%"=="0" goto fail
+popd
 exit /b 0
 :fail
+popd
 echo Installation failed. Check the message above.
 if "%~1"=="" pause
 exit /b 1

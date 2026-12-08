@@ -3,14 +3,13 @@
 数据源优先级：
   1. 官方本地状态库 ~/.codex/thread_history_1.sqlite 的 thread_turns.error_json
      其中 codexErrorInfo == "usageLimitExceeded" 是机器可读的权威标记。
-  2. 会话 rollout JSONL（~/.codex/sessions/**/rollout-*.jsonl）文本扫描 —— 兼容旧版本。
-  3. ~/.codex/logs_2.sqlite 日志扫描 —— 兜底。
+  2. 没有该库时，读取会话 rollout JSONL 中有会话 ID、turn ID 和错误码的生命周期事件。
 
 全部以只读方式打开（sqlite URI mode=ro），不改动 Codex 的任何数据。
 """
 from __future__ import annotations
 
-import glob
+from functools import lru_cache
 import json
 import os
 import re
@@ -111,8 +110,10 @@ def _thread_meta() -> Dict[str, Dict[str, str]]:
     if not conn:
         return out
     try:
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(threads)")}
+        first_message = "first_user_message" if "first_user_message" in columns else "''"
         for tid, title, first, cwd, rp in conn.execute(
-            "SELECT id, title, COALESCE(first_user_message,''), cwd, rollout_path FROM threads"
+            f"SELECT id, title, {first_message}, cwd, rollout_path FROM threads"
         ):
             # title 为空或明显是附件清单时，用首条用户消息兜底
             out[str(tid)] = {"title": title or "", "first": first or "",
@@ -226,6 +227,8 @@ def _reason_from_error_json(ej: str) -> str:
         d = json.loads(ej)
     except Exception:
         return QUOTA_ERR_CODE if is_quota_error(ej) else ""
+    if not isinstance(d, dict):
+        return ""
     code = d.get("codexErrorInfo")
     if isinstance(code, dict):
         code = json.dumps(code)
@@ -244,12 +247,11 @@ def detect_from_sqlite(limit: int = 200) -> List[Dict[str, Any]]:
         return []
     rows: List[tuple] = []
     try:
+        conn.create_function("is_quota", 1, lambda value: bool(_reason_from_error_json(value or "")))
         rows = conn.execute(
             "SELECT thread_id, turn_id, status, error_json, completed_at, started_at "
             "FROM thread_turns "
-            "WHERE error_json IS NOT NULL AND error_json != '' "
-            "AND (error_json LIKE '%usageLimitExceeded%' OR error_json LIKE '%usage limit%' "
-            "     OR error_json LIKE '%usage_limit%') "
+            "WHERE status='failed' AND error_json IS NOT NULL AND is_quota(error_json) "
             "ORDER BY COALESCE(completed_at, started_at) DESC LIMIT ?",
             (limit,),
         ).fetchall()
@@ -293,108 +295,105 @@ def _short_msg(ej: str) -> str:
         return ej[:300]
 
 
-def detect_from_rollouts(limit_files: int = 400) -> List[Dict[str, Any]]:
-    """rollout JSONL 兜底：找最后一次出现额度错误且其后没有成功 turn 的会话。"""
-    files = sorted(
-        glob.glob(str(config.CODEX_HOME / "sessions" / "**" / "rollout-*.jsonl"),
-                  recursive=True),
-        key=lambda p: os.path.getmtime(p), reverse=True,
-    )[:limit_files]
-    out: List[Dict[str, Any]] = []
-    for f in files:
-        hit_ts = 0
-        hit_turn = ""
+@lru_cache(maxsize=512)
+def _read_rollout(path: Path, thread_id: str, size: int, mtime_ns: int):
+    # Size and mtime invalidate the cache even when a new turn has no terminal event yet.
+    current = None
+    owner = None
+    cwd = ""
+    with path.open("rb") as stream:
+        for line in stream:
+            if not any(tag in line for tag in (b'"session_meta"', b'"task_started"',
+                                                b'"turn_aborted"', b'"task_complete"')):
+                continue
+            try:
+                record = json.loads(line)
+            except (UnicodeDecodeError, ValueError):
+                return None
+            if not isinstance(record, dict) or not isinstance(record.get("payload"), dict):
+                continue
+            payload = record["payload"]
+            if record.get("type") == "session_meta":
+                owner = payload.get("id")
+                cwd = str(payload.get("cwd") or "")
+                current = None
+                continue
+            if owner != thread_id or record.get("type") != "event_msg":
+                continue
+            event = payload.get("type")
+            turn = payload.get("turn_id")
+            if event == "task_started":
+                started = payload.get("started_at")
+                current = (dict(turn_id=turn, started_at=started, ts=started, status="inProgress",
+                                reason="", cwd=cwd) if isinstance(turn, str) and turn and
+                           isinstance(started, int) and started > 0 else None)
+            elif event in ("task_complete", "turn_aborted"):
+                if not current or turn != current["turn_id"]:
+                    current = None
+                    continue
+                error = payload.get("error")
+                code = error.get("codex_error_info") if isinstance(error, dict) else None
+                status = "failed" if error or event == "turn_aborted" else "completed"
+                completed = payload.get("completed_at")
+                if not isinstance(completed, int):
+                    completed = current["started_at"]
+                reason = QUOTA_ERR_CODE if code in ("usage_limit_exceeded", QUOTA_ERR_CODE) else ""
+                current.update(status=status, reason=reason, ts=completed)
+    return current
+
+
+def _rollout_turn(path: Path, thread_id: str):
+    try:
+        info = path.stat()
+        return _read_rollout(path, thread_id, info.st_size, info.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _rollout_files(thread_id: str = ""):
+    sessions = config.CODEX_HOME / "sessions"
+    if thread_id:
+        # Only canonical IDs are allowed in the filename glob.
+        if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", thread_id):
+            return []
+        return list(sessions.rglob(f"rollout-*-{thread_id}.jsonl"))
+    files = []
+    for path in sessions.rglob("rollout-*.jsonl"):
         try:
-            with open(f, "r", encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if QUOTA_ERR_CODE not in line and not QUOTA_RE.search(line):
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except Exception:
-                        continue
-                    payload = json.dumps(rec)
-                    if not is_quota_error(payload):
-                        continue
-                    hit_ts = int(rec.get("ts") or os.path.getmtime(f))
-                    hit_turn = str(rec.get("turn_id") or rec.get("id") or "")
+            files.append((path.stat().st_mtime_ns, path))
         except OSError:
             continue
-        if hit_ts:
-            # rollout 文件名形如 rollout-2026-12-03T00-22-56-<uuid>.jsonl，
-            # 会话 id 是结尾那个 UUID；早先按 "-" 切 6 段会把时间戳当 id。
-            m_uuid = ROLLOUT_UUID_RE.search(os.path.basename(f))
-            if not m_uuid:
-                continue
-            tid = m_uuid.group(1)
-            out.append({
-                "thread_id": tid, "turn_id": hit_turn, "status": "failed",
-                "failed_at": hit_ts, "reason": QUOTA_ERR_CODE,
-                "title": clean_title("", tid[:8]), "cwd": "",
-                "message": "rollout 扫描命中", "source": "rollout",
-            })
-    return out
+    return [path for _, path in sorted(files, reverse=True)[:400]]
 
 
-def detect_from_logs(limit: int = 200) -> List[Dict[str, Any]]:
-    conn = _ro(str(config.CODEX_HOME / "logs_2.sqlite"))
-    if not conn:
-        return []
-    out: Dict[str, Dict[str, Any]] = {}
-    try:
-        rows = conn.execute(
-            "SELECT ts, thread_id, substr(feedback_log_body,1,800) FROM logs "
-            "WHERE (feedback_log_body LIKE '%usageLimitExceeded%' "
-            "   OR feedback_log_body LIKE '%usage limit%') AND thread_id IS NOT NULL "
-            "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    except sqlite3.Error:
-        rows = []
-    finally:
-        conn.close()
-    meta = _thread_meta()
-    for ts, tid, body in rows:
-        if not tid or not is_quota_error(body or ""):
+def detect_from_rollouts() -> List[Dict[str, Any]]:
+    items = []
+    for path in _rollout_files():
+        match = ROLLOUT_UUID_RE.search(path.name)
+        if not match:
             continue
-        tid = str(tid)
-        if tid in out:
-            continue
-        m = meta.get(tid, {})
-        out[tid] = {
-            "thread_id": tid, "turn_id": "", "status": "failed", "failed_at": int(ts),
-            "reason": QUOTA_ERR_CODE,
-            "title": clean_title(m.get("title", ""), str(tid)[:8]), "cwd": m.get("cwd", ""),
-            "message": "日志扫描命中", "source": "logs",
-        }
-    return list(out.values())
+        tid = match.group(1)
+        turn = _rollout_turn(path, tid)
+        if turn and turn["status"] == "failed" and turn["reason"] == QUOTA_ERR_CODE:
+            items.append(dict(thread_id=tid, turn_id=turn["turn_id"], status="failed",
+                              reason=QUOTA_ERR_CODE, failed_at=turn["ts"], cwd=turn["cwd"],
+                              title="", message="Codex 记录了额度中断", source="rollout"))
+    return items
 
 
 def detect_all() -> List[Dict[str, Any]]:
-    """三源合并，thread 去重，保留最新时间。"""
-    merged: Dict[str, Dict[str, Any]] = {}
-    for src in (detect_from_sqlite, detect_from_rollouts, detect_from_logs):
-        try:
-            items = src()
-        except Exception:
-            items = []
-        for it in items:
-            cur = merged.get(it["thread_id"])
-            if not cur or it["failed_at"] > cur["failed_at"] or (
-                not cur.get("title") and it.get("title")
-            ):
-                if cur and cur["failed_at"] > it["failed_at"]:
-                    it = dict(it)
-                    it.update({k: cur[k] for k in ("failed_at", "turn_id", "status")
-                               if cur.get(k)})
-                merged[it["thread_id"]] = it
-    # Quota strings also occur in tool output and logs for unrelated IDs.
-    # Only the latest persisted failed turn is eligible for enrollment.
-    for tid, item in list(merged.items()):
+    """Enroll only the latest confirmed quota interruption in a thread."""
+    history = config.CODEX_HOME / "thread_history_1.sqlite"
+    items = detect_from_sqlite() if history.exists() else detect_from_rollouts()
+    merged = {}
+    for item in items:
+        tid = item["thread_id"]
         latest = latest_turn(tid)
         if (not latest or not latest["turn_id"] or latest["status"] != "failed"
                 or latest["reason"] != QUOTA_ERR_CODE or thread_exists(tid) is False):
-            del merged[tid]
             continue
         item.update(turn_id=latest["turn_id"], failed_at=latest["ts"])
+        merged[tid] = item
     titles = thread_titles()
     for _c in merged.values():
         tid = str(_c.get("thread_id") or "")
@@ -407,7 +406,11 @@ def detect_all() -> List[Dict[str, Any]]:
 
 def latest_turn(thread_id: str) -> Optional[Dict[str, Any]]:
     """读某会话最新 turn 的状态，用于续跑前确认「当前是否仍处于中断态」。"""
-    conn = _ro(str(config.CODEX_HOME / "thread_history_1.sqlite"))
+    history = config.CODEX_HOME / "thread_history_1.sqlite"
+    if not history.exists():
+        paths = _rollout_files(thread_id)
+        return _rollout_turn(paths[0], thread_id) if len(paths) == 1 else None
+    conn = _ro(str(history))
     if not conn:
         return None
     try:
@@ -431,12 +434,24 @@ def latest_turn(thread_id: str) -> Optional[Dict[str, Any]]:
     }
 
 def available() -> bool:
-    """本地官方状态库是否可读（决定能否做 turn 级确认）。"""
-    conn = _ro(str(config.CODEX_HOME / "thread_history_1.sqlite"))
+    """Check for readable structured turn history on this installation."""
+    history = config.CODEX_HOME / "thread_history_1.sqlite"
+    if not history.exists():
+        for path in _rollout_files():
+            match = ROLLOUT_UUID_RE.search(path.name)
+            if match and _rollout_turn(path, match.group(1)):
+                return True
+        return False
+    conn = _ro(str(history))
     if conn is None:
         return False
-    conn.close()
-    return True
+    try:
+        conn.execute("SELECT thread_id,turn_id,error_json,status FROM thread_turns LIMIT 0")
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
 
 
 def thread_exists(thread_id: str) -> Optional[bool]:
@@ -445,13 +460,14 @@ def thread_exists(thread_id: str) -> Optional[bool]:
     if not tid:
         return False
     checked = False
-    for rel, col in (("state_5.sqlite", "id"), ("sqlite/codex.db", "id")):
+    for rel, col in (("state_5.sqlite", "id"), ("sqlite/codex.db", "thread_id")):
         conn = _ro(str(config.CODEX_HOME / rel))
         if not conn:
             continue
-        checked = True
         try:
-            row = conn.execute(f"SELECT 1 FROM threads WHERE {col}=? LIMIT 1", (tid,)).fetchone()
+            table = "threads" if col == "id" else "local_thread_catalog"
+            row = conn.execute(f"SELECT 1 FROM {table} WHERE {col}=? LIMIT 1", (tid,)).fetchone()
+            checked = True
             if row:
                 return True
         except sqlite3.Error:

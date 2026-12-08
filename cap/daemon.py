@@ -124,11 +124,8 @@ class Sleeper:
 def auto_import_loop(store: Store, stop: threading.Event) -> None:
     """按 detect_interval_s 扫描本机额度中断记录，自动入队（默认关闭）。"""
     while True:
-        # 先扫一次再睡：否则首次自动导入要等满 detect_interval_s（默认 120s），
-        # 用户会以为「自动识别」没生效。
-        scan_once_immediately = True
         if not config.get("auto_import"):
-            if stop.wait(float(config.get("detect_interval_s") or 120)):
+            if stop.wait(min(3.0, float(config.get("detect_interval_s") or 120))):
                 return
             continue
         try:
@@ -147,8 +144,6 @@ def auto_import_loop(store: Store, stop: threading.Event) -> None:
                             level="info")
         except Exception as e:  # noqa: BLE001
             log.warning("自动导入失败：%s: %s", type(e).__name__, e)
-        finally:
-            scan_once_immediately = False
         if stop.wait(float(config.get("detect_interval_s") or 120)):
             return
 

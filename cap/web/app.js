@@ -23,6 +23,7 @@ const STATE_LABEL = {
   pending: '待运行',
   waiting_quota: '等待额度',
   resuming: '恢复中',
+  queued: '已排入 Codex',
   running: '运行中',
   done: '已完成',
   paused: '已暂停',
@@ -48,6 +49,7 @@ const OPS_BY_STATE = {
   pending: ['pause', 'done', 'cancel', 'delete'],
   waiting_quota: ['pause', 'done', 'cancel', 'delete'],
   resuming: ['pause', 'delete'],
+  queued: ['view'],
   running: ['pause', 'delete'],
   done: ['view', 'delete'],
   paused: ['resume', 'done', 'cancel', 'delete'],
@@ -355,6 +357,11 @@ function renderHeader() {
 function renderDaemon() {
   const h = S.health;
   const q = S.quota;
+  const autoImport = $('auto-import');
+  if (!S.busy.has('auto-import')) {
+    autoImport.disabled = !h;
+    autoImport.checked = h?.config?.auto_import === true;
+  }
 
   if (!h) {
     $('daemon-pid').textContent = 'PID —';
@@ -533,6 +540,7 @@ function nextAction(t) {
   const state = str(t.state) || 'pending';
   if (state === 'done') return { text: '无后续动作' };
   if (state === 'paused') return { text: '等待继续' };
+  if (state === 'queued') return { text: '等待原会话处理' };
   if (state === 'running') return { text: '执行中…' };
   if (state === 'resuming') return { text: '恢复中…' };
   if (state === 'failed') return { text: '可重试' };
@@ -554,6 +562,7 @@ function buildDetails(t) {
     ['尝试', `${num(t.attempts) ?? 0}/${num(t.max_rounds) ?? '∞'}`],
     ['上次', [str(t.last_executor), str(t.last_outcome)].filter(Boolean).join(' · ') || '—'],
     ['错误', str(t.last_error) || '—'],
+    ['说明', str(t.note) || '—'],
   ];
   for (const [k, v] of rows) {
     box.append(el('dt', '', k), el('dd', '', v));
@@ -637,7 +646,7 @@ function renderTasks(force = false) {
     const h = empty.querySelector('.empty-hint');
     if (!all.length) {
       if (t) t.textContent = '队列空闲';
-      if (h) h.textContent = '守护进程检测到额度中断会自动纳管会话；也可以在设置里导入候选。';
+      if (h) h.textContent = '打开设置可以导入额度中断的会话，或开启自动导入。';
     } else {
       if (t) t.textContent = '没有匹配的会话';
       if (h) h.textContent = '换个关键词试试，按 Esc 清空搜索。';
@@ -1052,6 +1061,20 @@ function refreshAll() {
 /* ── 事件绑定 ─────────────────────────────────────────────── */
 
 function bindUI() {
+  $('auto-import').addEventListener('change', async (event) => {
+    const input = event.currentTarget;
+    S.busy.add('auto-import');
+    input.disabled = true;
+    try {
+      const data = await apiPost('/api/control', { action: 'auto_import', enabled: input.checked });
+      S.health = data.health;
+    } catch (e) {
+      toast(`自动导入设置失败：${e.message}`, 'err');
+    } finally {
+      S.busy.delete('auto-import');
+      renderDaemon();
+    }
+  });
   $('btn-refresh').addEventListener('click', refreshQuota);
   $('btn-toggle').addEventListener('click', toggleDaemon);
   $('btn-settings').addEventListener('click', openDrawer);

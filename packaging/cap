@@ -1,4 +1,13 @@
 #!/bin/sh
 set -eu
-active=$(cat "$HOME/Library/Application Support/CodexAutoPilot/installed-version")
+active=$(cat "${CODEXAUTOPILOT_HOME:-$HOME/Library/Application Support/CodexAutoPilot}/installed-version")
+case "${1:-}" in
+    setup|install)
+        shift
+        exec "$active/python/bin/python3" -I "$active/desktop.py" install "$@"
+        ;;
+    uninstall)
+        exec "$active/python/bin/python3" -I "$active/desktop.py" "$@"
+        ;;
+esac
 exec "$active/bin/cap" "$@"

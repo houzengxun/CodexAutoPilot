@@ -26,13 +26,14 @@ PENDING = "pending"          # 待判定/待重试
 WAITING = "waiting_quota"    # 额度耗尽，排队等恢复
 RESUMING = "resuming"        # 正在发送（短驻留状态，兼作互斥标记）
 RUNNING = "running"          # 已发送，等待观察结果
+QUEUED = "queued"            # Codex 已接收消息，等待原会话处理
 DONE = "done"
 PAUSED = "paused"
 FAILED = "failed"
 BLOCKED_ACCOUNT = "blocked_account"
 BLOCKED_CAP = "blocked_cap"
 
-ACTIVE = [PENDING, WAITING, RESUMING, RUNNING]
+ACTIVE = [PENDING, WAITING, RESUMING, RUNNING, QUEUED]
 
 
 class Scheduler:
@@ -69,9 +70,9 @@ class Scheduler:
 
         account = (quota.auth_account() or {}).get("account_id", "")
         cfg_max = max(1, int(config.get("max_concurrent") or 1))
-        for task in self.store.tasks([RUNNING]):
+        for task in self.store.tasks([RUNNING, QUEUED]):
             self._verify(task, now)
-        running = self.store.tasks([RUNNING, RESUMING])
+        running = self.store.tasks([RUNNING, RESUMING, QUEUED])
         free = max(0, cfg_max - len(running))
 
         for t in self.store.tasks([PENDING, WAITING]):
@@ -122,6 +123,12 @@ class Scheduler:
         grace = float(config.get("resume_grace_s") or 25)
         jitter = float(config.get("resume_jitter_s") or 40)
         verify = self._verify_window()
+
+        if self.store.claim_result(tid, task.get("last_turn_id") or "") == "queued":
+            self.store.update_task(task["id"], state=QUEUED, next_action_at=int(now),
+                                   note="已排入 Codex，等待原会话处理")
+            self._verify(self.store.task(task["id"]), now)
+            return True
 
         # 1) 账号一致性：任务绑定账号后不允许漂移
         acc_task = (task.get("account_id") or "").strip()
@@ -175,7 +182,8 @@ class Scheduler:
                     return False
                 elif status == "inProgress":
                     self.store.update_task(task["id"], resumed_turn_id=latest["turn_id"],
-                                           state=RUNNING, next_action_at=int(now + verify))
+                                           state=RUNNING, next_action_at=int(now + verify),
+                                           last_error="", note="原会话已有新一轮，正在观察")
                     return False
                 elif status == "failed" and reason:
                     self.store.update_task(task["id"], state=FAILED,
@@ -281,14 +289,19 @@ class Scheduler:
         prompt = task.get("prompt") or config.get("resume_prompt") or "Continue."
         result = self.chain.resume(tid, prompt, cwd=task.get("cwd") or "")
 
+        if result.ok and result.detail.get("queued"):
+            self.store.record_queued(task, att_id, result, int(now + verify))
+            self._log("info", "resume", result.message, task["id"], tid)
+            return True
+
         if result.detail.get("uncertain"):
-            self.store.finish_attempt(att_id, "unknown", "", result.message)
+            self.store.finish_attempt(att_id, "unknown", "", result.message, result.executor)
             self.store.update_task(task["id"], state=RUNNING, next_action_at=int(now + verify),
                                    note="送达情况未知，正在核对原会话")
             return True
 
         if result.ok:
-            self.store.finish_attempt(att_id, "ok", result.turn_id or "", result.message)
+            self.store.finish_attempt(att_id, "ok", result.turn_id or "", result.message, result.executor)
             self.store.update_task(task["id"], state=RUNNING,
                                    resumed_turn_id=result.turn_id or "",
                                    next_action_at=int(now + verify), last_error="",
@@ -359,6 +372,11 @@ class Scheduler:
             self._on_new_turn(task, latest, now)
             return
 
+        if task["state"] == QUEUED:
+            # Codex owns the durable message. A closed or offline client may open it later.
+            self.store.update_task(task["id"], next_action_at=int(now + self._verify_window()))
+            return
+
         # dry-run 或没有本地状态库可读：按成功收敛，避免无限 running
         if executor == "dry_run":
             self._mark_done(task, "已发送（dry-run/无本地状态库，按成功收敛）")
@@ -392,12 +410,14 @@ class Scheduler:
                       task["id"], task["thread_id"])
             return
         if status == "completed":
-            self.store.finish_claim(task["thread_id"], src, "ok")
-            self._mark_done(task, "续跑后的 turn 已完成")
+            last = self.store.last_attempt(task["id"]) or {}
+            delivered = last.get("outcome") in ("ok", "queued")
+            self._mark_done(task, "续跑后的 turn 已完成" if delivered else "最新 turn 已完成，无需续跑")
             return
         if status == "inProgress":
             self.store.update_task(task["id"], state=RUNNING,
                                    resumed_turn_id=latest["turn_id"],
+                                   note="原会话已有新一轮，正在观察", last_error="",
                                    next_action_at=int(now + verify))
             return
         if status == "failed":
@@ -412,7 +432,7 @@ class Scheduler:
                                next_action_at=int(now + 20))
 
     def _mark_done(self, task: Dict[str, Any], note: str) -> None:
-        self.store.update_task(task["id"], state=DONE, note=note, next_action_at=0)
+        self.store.update_task(task["id"], state=DONE, note=note, next_action_at=0, last_error="")
         self.store.finish_claim(task["thread_id"], task.get("last_turn_id") or "", "ok")
         self._log("info", "done", note, task["id"], task["thread_id"])
 
@@ -420,7 +440,8 @@ class Scheduler:
     def nudge(self, task_id: int) -> None:
         """人工点「立即重试」：清状态、清占位、允许再发。"""
         t = self.store.task(task_id)
-        if not t or t["state"] in (RUNNING, RESUMING):
+        if not t or t["state"] in (RUNNING, RESUMING, QUEUED) or self.store.claim_result(
+                t["thread_id"], t.get("last_turn_id") or "") == "queued":
             return
         self.store.finish_claim(t["thread_id"], t.get("last_turn_id") or "", "retry")
         patch: Dict[str, Any] = {"state": PENDING, "next_action_at": 0, "last_error": "",

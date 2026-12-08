@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import sys
 import time
 import uuid
 
-SEND_LOG = os.environ.get("STUB_SEND_LOG", "/tmp/stub_codex_sends.jsonl")
+STUB_HOME = Path(os.environ.get("CODEX_HOME", "."))
+SEND_LOG = Path(os.environ.get("STUB_SEND_LOG") or STUB_HOME / "stub-sends.jsonl")
 COUNTER = {"n": 0}
 
 
@@ -38,6 +40,16 @@ def thread_obj(tid: str):
 
 
 def main() -> int:
+    if sys.argv[1:3] == ["exec", "resume"]:
+        from fakeenv import add_turn
+        _, _, thread_id, prompt, *options = sys.argv[1:]
+        assert "--json" in options and prompt
+        with SEND_LOG.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"method": "exec resume", "thread_id": thread_id}) + "\n")
+        turn_id = str(uuid.uuid4())
+        add_turn(STUB_HOME, thread_id, turn_id, "completed")
+        print(json.dumps({"type": "turn.completed", "turn_id": turn_id}))
+        return 0
     if len(sys.argv) < 2 or sys.argv[1] != "app-server":
         sys.stderr.write("stub: only 'app-server' is implemented\n")
         return 2
@@ -70,6 +82,10 @@ def main() -> int:
             respond(rid, {"turn": {"id": tid, "status": "inProgress"},
                           "turnId": tid})
         elif method == "account/rateLimits/read":
+            snapshot = STUB_HOME / "stub-rate-limits.json"
+            if snapshot.is_file():
+                respond(rid, json.loads(snapshot.read_text("utf-8")))
+                continue
             respond(rid, {"rateLimits": {
                 "primary": {"usedPercent": 100.0, "windowMinutes": 300,
                             "resetsAt": int(time.time()) + 60},

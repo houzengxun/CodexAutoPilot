@@ -4,12 +4,12 @@
 
 ![使用虚构会话展示的本地控制台](docs/console.png)
 
-## 一键安装 · 0.2.0
+## 一键安装 · 0.2.1
 
 | 设备 | 下载 | 解压后双击 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon / Intel | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/latest/download/CodexAutoPilot-0.2.0-macOS.zip) | `install.command` |
-| Windows 10/11 64 位 · x64 / ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/latest/download/CodexAutoPilot-0.2.0-Windows.zip) | `Install.cmd` |
+| macOS 13+ · Apple Silicon / Intel | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.1/CodexAutoPilot-0.2.1-macOS.zip) | `install.command` |
+| Windows 10/11 64 位 · x64 / ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.1/CodexAutoPilot-0.2.1-Windows.zip) | `Install.cmd` |
 
 完整解压 ZIP 后双击安装入口。安装器自动选择架构，自带 Python，使用当前用户权限，启动后打开本地控制台。使用续跑功能前，请在本机安装并登录 Codex。macOS 使用原生窗口，Windows 使用默认浏览器，并添加开始菜单快捷方式和登录启动项。升级时再次运行新版安装器即可，配置和任务队列保存在用户数据目录。
 
@@ -18,6 +18,14 @@
 Windows 数据目录为 `%LOCALAPPDATA%\CodexAutoPilot`。登录状态、额度和子会话协议随 Codex 版本变化。若使用自定义 CLI 位置，可将 CODEX_BIN 设置为本机 codex.exe 的完整路径后重新启动。
 
 安装包目录中也提供命令行入口。macOS 用 `./cap status`，Windows PowerShell 用 `.\cap.cmd status`。把 `status` 换成 `uninstall` 可停止后台并移除登录启动项，保留本机任务数据。
+
+## 确认这台机器可以续跑
+
+1. 在这台电脑上打开并登录 Codex，打开一次需要续跑的会话。
+2. 在 CodexAutoPilot 控制台核对账号和在线额度，点「启动」。需要自动接管新中断时，打开「自动导入」。只有这两项都开启，新的额度中断才会自动入队并发送。
+3. 在任务队列查看进度。「已排入 Codex」表示续跑消息已交给原会话；等本机观察到新一轮完成，任务才显示「已完成」。可在任务详情查看执行通道和最近的错误。
+
+桌面端占用原会话时，新版会尝试使用当前 Codex CLI 的 `queue --resume` 命令。收到入队回执后会持续观察，跨重启也会保留记录。旧版 CLI 缺少此命令时会等待会话释放；更新 Codex 或在占用它的客户端关闭该会话后可以继续。登录启动后，电脑需要保持唤醒、联网，且本机 Codex 可以读取同一账号和会话历史。
 
 ## macOS 从源码安装
 
@@ -56,7 +64,7 @@ uninstall 会卸载 LaunchAgent，保留本机队列和配置。默认并发数�
 
 额度读取优先使用 Codex app-server，其次向 chatgpt.com 的额度接口提交当前 access token，离线时可以展示本地 rollout 或缓存。自动派发要求当前账号与任务绑定一致、在线额度已确认、最新一轮仍为额度中断。订阅读数与本地状态库的格式取决于所安装的 Codex 版本。
 
-本工具读取 CODEX_HOME（默认 ~/.codex）中的登录状态、会话记录和 SQLite 文件。登录续期由 Codex 管理。队列、事件、演练记录及配置存放在当前用户的 ~/Library/Application Support/CodexAutoPilot。Web 控制台监听本机回环地址。分享日志或截图前请检查会话标题、路径和账号字段。
+本工具读取 CODEX_HOME（默认 ~/.codex）中的登录状态、会话记录和 SQLite 文件。登录续期由 Codex 管理。macOS 的队列、事件、演练记录及配置位于 `~/Library/Application Support/CodexAutoPilot`，Windows 位于 `%LOCALAPPDATA%\CodexAutoPilot`。Web 控制台监听本机回环地址。分享日志或截图前请检查会话标题、路径和账号字段。
 
 发送超时会进入核对阶段。观察到新一轮后按其状态更新；超过核对期限仍无法确认时，任务显示失败并保留不确定记录。请先打开原会话核实进度，再决定是否人工重试。多代理子会话可能需要从父会话继续。
 

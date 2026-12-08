@@ -287,11 +287,22 @@ def cmd_once(args) -> int:
 # ------------------------------------------------------------------ launchd
 def plist_content() -> str:
     import plistlib
+    env = {"PYTHONPATH": str(ROOT)}
+    try:
+        previous = plistlib.loads(PLIST.read_bytes()).get("EnvironmentVariables", {})
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        previous = {}
+    for key in ("CODEX_HOME", "CODEX_BIN"):
+        if os.environ.get(key):
+            env[key] = str(pathlib.Path(os.environ[key]).expanduser().resolve())
+        elif isinstance(previous.get(key), str) and previous[key]:
+            # Finder upgrades have no shell environment.
+            env[key] = previous[key]
     plist = {
         "Label": config.BUNDLE_ID,
         "ProgramArguments": [PY, "-m", "cap.daemon"],
         "WorkingDirectory": str(ROOT),
-        "EnvironmentVariables": {"PYTHONPATH": str(ROOT)},
+        "EnvironmentVariables": env,
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
         "ThrottleInterval": 10,
@@ -547,7 +558,7 @@ def cmd_doctor(args) -> int:
                            "可自动刷新" if has_offline else "需手动重新登录"))
         except Exception as e:  # noqa: BLE001
             checks.append(("token 解析", False, f"{type(e).__name__}: {e}"))
-    checks.append(("thread_history 可读", detect.available(), "额度中断检测源"))
+    checks.append(("会话历史可读", detect.available(), "Codex 状态库或带轮次标识的会话记录"))
     checks.append(("额度接口", bool(quota.QuotaClient().fetch().get("primary")), "官方 wham/usage"))
     codex_bin = __import__("cap.codex_adapter", fromlist=["x"]).find_codex()
     checks.append(("codex 可执行", bool(codex_bin),
