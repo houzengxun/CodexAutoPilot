@@ -111,7 +111,11 @@ def run(archive, base, expected_arch):
         probe = ("from cap.codex_adapter import AppServerExecutor, find_codex\n"
                  "app = AppServerExecutor(find_codex())\n"
                  "try:\n app._start()\nfinally:\n app.stop()\n")
-        subprocess.run([py, "-c", probe], cwd=root, env=env, check=True, timeout=45)
+        # Official CLI migrations require their own schema, separate from fakeenv.
+        native_home = base / "Native Codex Home"
+        native_home.mkdir()
+        subprocess.run([py, "-c", probe], cwd=root, env=dict(env, CODEX_HOME=str(native_home)),
+                       check=True, timeout=45)
         print("Official Codex initialized:", binary, version, flush=True)
     for resource in ("/", "/app.js", "/styles.css"):
         assert request(resource)
