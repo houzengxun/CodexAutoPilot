@@ -107,7 +107,7 @@ def run(archive, base, expected_arch):
         binary = Path(health["codex_bin"])
         assert binary.name.lower() == "codex.exe" and binary.is_file(), binary
         version = subprocess.check_output([binary, "--version"], text=True, timeout=30).strip()
-        assert "0.120.0" in version, version
+        assert os.environ.get("CAP_TEST_CLI_VERSION", "0.120.0") in version.split(), version
         probe = ("from cap.codex_adapter import AppServerExecutor, find_codex\n"
                  "app = AppServerExecutor(find_codex())\n"
                  "try:\n app._start()\nfinally:\n app.stop()\n")

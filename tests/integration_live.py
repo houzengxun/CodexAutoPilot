@@ -149,6 +149,14 @@ def main() -> int:
     evs = api_get("/api/events?after=0&limit=50")
     check("API 事件日志可用", len(evs.get("events") or []) > 0,
           f"count={len(evs.get('events') or [])}")
+    previous = store.event("previous")
+    current = store.event("current")
+    request = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/events/stream",
+                                     headers={"Last-Event-ID": str(previous)})
+    with urllib.request.urlopen(request, timeout=5) as stream:
+        check("事件流重连从下一条开始", stream.readline().strip() == f"id: {current}".encode())
+        check("事件编号与内容一致", json.loads(stream.readline()[6:])["id"] == current)
+        check("事件流按期结束并允许重连", stream.read().endswith(b"event: bye\ndata: {}\n\n"))
     h = api_get("/api/health")
     check("API 健康检查", h.get("ok") is True, f"version={h.get('version')}")
 
@@ -163,7 +171,6 @@ def main() -> int:
         for n, _, d in bad:
             print(f"  ✗ {n} {d}")
         return 1
-    print(f"日志目录（保留以便复查）：{TMP}")
     shutil.rmtree(TMP, ignore_errors=True)
     return 0
 

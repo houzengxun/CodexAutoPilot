@@ -35,6 +35,7 @@ jobs:
     timeout-minutes: 25
     env:
       PYTHONUTF8: "1"
+      CAP_TEST_CLI_VERSION: '0.177.1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,7 +53,7 @@ jobs:
           node-version: '22'
       - name: Install official Codex CLI for native discovery check
         if: runner.os == 'Windows'
-        run: npm install --global --include=optional @openai/codex@0.120.0
+        run: npm install --global --include=optional @openai/codex@${{ env.CAP_TEST_CLI_VERSION }}
       - name: Verify native install, simulated resume, upgrade and uninstall
         run: python tests/install_smoke.py ${{ matrix.arch }}
   release:

@@ -444,6 +444,22 @@ class QuotaClient:
         return max(now, int(win["reset_at"]))
 
 
+def _latest_limits(lines):
+    best = None
+    for line in lines:
+        if b"rate_limits" not in line:
+            continue
+        try:
+            record = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        payload = record.get("payload") if isinstance(record, dict) else None
+        limits = payload.get("rate_limits") if isinstance(payload, dict) else None
+        if isinstance(limits, dict) and (limits.get("primary") or limits.get("secondary")):
+            best = limits
+    return best
+
+
 def from_local_rollout(limit_files: int = 12) -> Optional[Dict[str, Any]]:
     """从会话 rollout 的 event_msg/token_count 里取最近一次 rate_limits。
 
@@ -453,29 +469,26 @@ def from_local_rollout(limit_files: int = 12) -> Optional[Dict[str, Any]]:
         无脑取「最后一条」会得到空窗口，必须跳过没有窗口数据的记录；
       * 新文件不一定含窗口数据，要按 mtime 从新到旧继续找，直到拿到真实窗口。
     """
-    import glob as _glob
-    files = sorted(
-        _glob.glob(str(config.CODEX_HOME / "sessions" / "**" / "rollout-*.jsonl"),
-                   recursive=True),
-        key=lambda p: os.path.getmtime(p), reverse=True,
-    )[:limit_files]
-    for f in files:
-        best: Optional[Dict[str, Any]] = None
+    files = []
+    for path in (config.CODEX_HOME / "sessions").rglob("rollout-*.jsonl"):
         try:
-            with open(f, "r", encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if "rate_limits" not in line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    rl = (rec.get("payload") or {}).get("rate_limits")
-                    if not isinstance(rl, dict):
-                        continue
-                    if not (rl.get("primary") or rl.get("secondary")):
-                        continue  # premium 桶或尚未返回窗口
-                    best = rl
+            files.append((path.stat().st_mtime_ns, path))
+        except OSError:
+            continue  # A session may be archived while listing it.
+    files.sort(key=lambda entry: entry[0], reverse=True)
+    for _, path in files[:limit_files]:
+        try:
+            with path.open("rb") as fh:
+                # Try the tail first. If the newest snapshot straddles the cut,
+                # or lies further back, fall back to the original full scan.
+                offset = max(0, fh.seek(0, os.SEEK_END) - 65536)
+                fh.seek(offset)
+                if offset:
+                    fh.readline()
+                best = _latest_limits(fh)
+                if offset and not best:
+                    fh.seek(0)
+                    best = _latest_limits(fh)
         except OSError:
             continue
         if not best:

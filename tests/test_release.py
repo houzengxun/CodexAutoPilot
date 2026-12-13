@@ -6,7 +6,7 @@ import pathlib
 import subprocess
 from unittest.mock import patch
 
-from cap import config, codex_adapter
+from cap import config, codex_adapter, quota
 from cap.api import Api
 from cap.runtime import Runtime
 from cap.scheduler import DONE, FAILED, RUNNING
@@ -15,6 +15,28 @@ from tests.test_scheduler import Base
 
 
 class ReleaseTests(Base):
+    def test_health_probes_executors_once(self):
+        runtime = self.runtime()
+        with patch.object(runtime, "chain_status", return_value={"codex_bin": "test"}) as probe:
+            self.assertEqual(runtime.health()["codex_bin"], "test")
+            probe.assert_called_once_with()
+
+    def test_local_limits_in_tail_and_before_long_output(self):
+        folder = config.CODEX_HOME / "sessions"
+        folder.mkdir(exist_ok=True)
+        path = folder / "rollout-test.jsonl"
+        def snapshot(used):
+            limits = {"primary": {"used_percent": used, "window_minutes": 300}}
+            return json.dumps({"payload": {"rate_limits": limits}}) + "\n"
+
+        output = json.dumps({"payload": "x" * 70000}) + "\n"
+        path.write_text(snapshot(10) + output + snapshot(80) +
+                        '{"payload":{"rate_limits":{"primary":null}}}\n'
+                        '{"payload":"rate_limits"}\n{"rate_limits":', encoding="utf-8")
+        self.assertEqual(quota.from_local_rollout()["primary"]["used_percent"], 80)
+        path.write_text(snapshot(10) + output, encoding="utf-8")
+        self.assertEqual(quota.from_local_rollout()["primary"]["used_percent"], 10)
+
     def runtime(self, dry=False):
         with patch.object(Runtime, "_refresh_quota_bg"), patch.object(codex_adapter, "find_codex", return_value=None):
             runtime = Runtime(self.store, dry_run=dry)

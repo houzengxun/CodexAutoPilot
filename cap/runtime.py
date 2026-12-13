@@ -146,6 +146,7 @@ class Runtime:
     def health(self) -> Dict[str, Any]:
         acc = quota.auth_account()
         snap = self.scheduler.last_quota or {}
+        chain = self.chain_status() or {}
         return {
             "ok": True,
             "app": config.APP_NAME,
@@ -165,9 +166,9 @@ class Runtime:
             "email": acc.get("email", ""),
             "plan": snap.get("plan_type") or "",
             "hard_rules": dict(config.HARD_RULES),
-            "executors": (self.chain_status() or {}).get("executors", {}),
-            "codex_bin": (self.chain_status() or {}).get("codex_bin", ""),
-            "executor_order": (self.chain_status() or {}).get("order", []),
+            "executors": chain.get("executors", {}),
+            "codex_bin": chain.get("codex_bin", ""),
+            "executor_order": chain.get("order", []),
             "config": {k: config.get(k) for k in (
                 "auto_import", "resume_grace_s", "max_concurrent", "max_rounds_default",
                 "daily_resume_limit", "ui_automation", "prevent_sleep", "dry_run",

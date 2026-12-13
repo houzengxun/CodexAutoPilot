@@ -244,7 +244,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "not found"})
             else:
                 self._static(path)
-        except BrokenPipeError:
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
         except Exception as e:  # noqa: BLE001
             self._json(500, {"error": f"{type(e).__name__}: {e}"})
@@ -313,10 +313,15 @@ class Handler(BaseHTTPRequestHandler):
     # ── SSE ──────────────────────────────────────────────────────────
     def _sse(self, params: Dict[str, List[str]]) -> None:
         after = int((params.get("after") or ["0"])[0] or 0)
+        cursor = self.headers.get("Last-Event-ID", "")
+        if cursor.isascii() and cursor.isdigit() and len(cursor) <= 19:
+            if int(cursor) <= 2**63 - 1:
+                after = max(after, int(cursor))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Connection", "keep-alive")
+        # End the unframed response at EOF so EventSource can reconnect.
+        self.send_header("Connection", "close")
         self.end_headers()
         deadline = time.time() + 25
         last_ping = 0.0
@@ -324,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = self.api.store.events_since(after, 100)
             for ev in rows:
                 after = max(after, int(ev["id"]))
-                chunk = f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                chunk = f"id: {after}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
                 self.wfile.write(chunk.encode("utf-8"))
             if time.time() - last_ping > 10:
                 snap = self.api.quota_view()

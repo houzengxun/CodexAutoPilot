@@ -2,8 +2,8 @@
 <h1 align="center">CodexAutoPilot</h1>
 <p align="center"><strong>Codex 额度用完了？等额度恢复，把原来的会话接着跑。</strong></p>
 <p align="center">
-  <a href="https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-macOS.zip"><strong>下载 macOS 版</strong></a> ·
-  <a href="https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-Windows.zip"><strong>下载 Windows 版</strong></a> ·
+  <a href="https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.4/CodexAutoPilot-0.2.4-macOS.zip"><strong>下载 macOS 版</strong></a> ·
+  <a href="https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.4/CodexAutoPilot-0.2.4-Windows.zip"><strong>下载 Windows 版</strong></a> ·
   <a href="https://github.com/houzengxun/CodexAutoPilot/releases/latest">版本说明</a>
 </p>
 
@@ -15,12 +15,12 @@ CodexAutoPilot 在本机监看 Codex 的 5 小时和每周额度。开启自动�
 
 ## 安装与首次启动
 
-| 你的设备 | 下载 v0.2.3 | 完整解压后双击 |
+| 你的设备 | 下载 v0.2.4 | 完整解压后双击 |
 | --- | --- | --- |
-| Apple 芯片 Mac（M 系列），macOS 13 或更新版本 | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-macOS.zip) | `install.command` |
-| Windows 10 / 11，x64 或 ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.3/CodexAutoPilot-0.2.3-Windows.zip) | `Install.cmd` |
+| Apple 芯片 Mac（M 系列），macOS 13 或更新版本 | [macOS 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.4/CodexAutoPilot-0.2.4-macOS.zip) | `install.command` |
+| Windows 10 / 11，x64 或 ARM64 | [Windows 安装包](https://github.com/houzengxun/CodexAutoPilot/releases/download/v0.2.4/CodexAutoPilot-0.2.4-Windows.zip) | `Install.cmd` |
 
-1. 在这台电脑上安装并登录 Codex，打开一次你要继续的会话。
+1. 在这台电脑上安装并登录 Codex，打开一次你要继续的会话。使用 ChatGPT 账号登录 CLI 并选择 GPT‑6.3 Astra 时，请使用 [Codex CLI 0.177.1 或更新版本](https://help.openai.com/zh-hans-cn/articles/20001275-chatgpt-work-%E5%92%8C-codex-%E5%8F%91%E5%B8%83%E8%AF%B4%E6%98%8E)。模型由 Codex 管理。
 2. 解压并运行上表中的安装入口。安装包自带 Python。Mac 会打开桌面窗口，Windows 会在默认浏览器中打开本机控制台。
 3. 核对控制台里的账号和额度，点击 **启动**。要让新的额度中断自动进入队列，在右上角 **设置** 中勾选 **自动导入额度中断的会话**。
 
@@ -47,5 +47,5 @@ CodexAutoPilot 在本机监看 Codex 的 5 小时和每周额度。开启自动�
 ## 文档与验证
 
 - [使用手册](https://github.com/houzengxun/CodexAutoPilot/blob/main/docs/guide.md)涵盖升级、卸载、数据目录、命令行、源码安装与本地演示。
-- [v0.2.3 安装测试](https://github.com/houzengxun/CodexAutoPilot/actions/runs/48049373701)覆盖 Apple 芯片 Mac、Windows x64 和 Windows ARM64，验证安装、升级保留队列、模拟额度恢复后续跑一次及卸载。
+- [跨平台安装测试](https://github.com/houzengxun/CodexAutoPilot/actions/workflows/test.yml?query=event%3Apush)覆盖 Apple 芯片 Mac、Windows x64 和 Windows ARM64，验证安装、升级保留队列、模拟额度恢复后续跑一次及卸载。
 - [发布页](https://github.com/houzengxun/CodexAutoPilot/releases/latest)提供安装包与 SHA256 校验清单。项目采用 [MIT 许可证](LICENSE)。
