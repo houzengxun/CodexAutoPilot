@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,13 @@ def run(archive, base, expected_arch):
     else:
         subprocess.run(["unzip", "-q", str(archive.resolve()), "-d", str(src)], check=True)
     src /= "CodexAutoPilot"
+    # Check the extracted files, including relative links in the offline README.
+    for name in ("README.md", "START-HERE.txt", "LICENSE", "docs/guide.md"):
+        assert (src / name).stat().st_size > 0, name
+    readme = (src / "README.md").read_text(encoding="utf-8")
+    for ref in re.findall(r'(?:src="|\]\()(docs/[^")]+)', readme):
+        original = Path(__file__).resolve().parents[1] / ref
+        assert (src / ref).read_bytes() == original.read_bytes(), ref
     codex = fakeenv.make_codex_home(base / "Codex Home")
     env = dict(os.environ, CODEX_HOME=str(codex))
     install = ["cmd", "/d", "/c", "Install.cmd"] if WIN else ["./install.command"]

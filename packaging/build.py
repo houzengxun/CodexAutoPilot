@@ -33,7 +33,12 @@ def build(platform, cache, dest):
         shutil.copy(ROOT / "LICENSE", payload)
         shutil.copy(ROOT / "packaging/desktop.py", payload)
         shutil.copy(ROOT / "packaging/prepare.py", stage)
-        shutil.copy(ROOT / "README.md", stage)
+        for name in ("README.md", "START-HERE.txt", "LICENSE"):
+            shutil.copy(ROOT / name, stage)
+        docs = stage / "docs"
+        docs.mkdir()
+        for name in ("guide.md", "app-icon.png", "auto-import.png", "queued-session.png", "quota-dashboard.png"):
+            shutil.copy(ROOT / "docs" / name, docs)
         windows = platform == "Windows"
         entry = "Install.cmd" if windows else "install.command"
         shutil.copy(ROOT / "packaging" / entry, stage)
