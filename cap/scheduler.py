@@ -423,6 +423,14 @@ class Scheduler:
                                    note="原会话已有新一轮，正在观察", last_error="",
                                    next_action_at=int(now + verify))
             return
+        if status == "interrupted":
+            # Delivery is confirmed, but Codex stopped the turn. Never resend it.
+            note = "原会话已中止，自动续跑已暂停"
+            self.store.finish_claim(task["thread_id"], src, "ok")
+            self.store.update_task(task["id"], state=PAUSED, resumed_turn_id=latest["turn_id"],
+                                   next_action_at=0, last_error="", note=note)
+            self._log("info", "verify", note, task["id"], task["thread_id"])
+            return
         if status == "failed":
             self.store.finish_claim(task["thread_id"], src, "ok")
             self.store.update_task(task["id"], state=FAILED,

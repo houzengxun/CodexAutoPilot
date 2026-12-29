@@ -3,12 +3,34 @@ from unittest.mock import patch
 
 from cap import codex_adapter, config
 from cap.api import Api
-from cap.scheduler import DONE, QUEUED, Scheduler
+from cap.scheduler import DONE, PAUSED, QUEUED, RUNNING, Scheduler
 from tests import fakeenv
 from tests.test_scheduler import Base
 
 
 class QueueLifecycle(Base):
+    def test_interrupted_turn_releases_slot_after_restart(self):
+        self.restored()
+        self.add_task()
+        receipt = codex_adapter.Result(True, "cli_queue", detail={"queued": True})
+        with patch.object(self.chain, "resume", return_value=receipt) as send:
+            self.tick()
+            fakeenv.add_turn(self.paths["codex"], self.tid, "next", "inProgress",
+                             ts=int(self.now) + 1)
+            self.tick(offset=60)
+            self.assertEqual(self.task()["state"], RUNNING)
+            other = "another-thread"
+            fakeenv.add_thread(self.paths["codex"], other, cwd="/tmp/work")
+            fakeenv.add_turn(self.paths["codex"], other, "blocked", "failed", fakeenv.QUOTA_ERR)
+            self.store.upsert_task(other, account_id="acct-A", last_turn_id="blocked")
+            fakeenv.add_turn(self.paths["codex"], self.tid, "next", "interrupted",
+                             ts=int(self.now) + 90)
+            self.sched = Scheduler(self.store, chain=self.chain)
+            self.tick(offset=300)
+            self.assertEqual(self.task()["state"], PAUSED)
+            self.assertEqual(self.store.claim_result(self.tid, self.turn), "ok")
+            self.assertEqual([call.args[0] for call in send.call_args_list], [self.tid, other])
+
     def test_queue_receipt_survives_restart_and_delayed_delivery(self):
         self.restored()
         task = self.add_task(max_rounds=1)
